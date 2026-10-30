@@ -1,5 +1,8 @@
 # cellframework
 
+[![CI](https://github.com/dougyouch/cellframework/actions/workflows/ci.yml/badge.svg)](https://github.com/dougyouch/cellframework/actions/workflows/ci.yml)
+![Coverage: 100% line and branch, enforced in CI](https://img.shields.io/badge/coverage-100%25-brightgreen)
+
 A small core for cell-based multi-tenancy in FastAPI and SQLAlchemy.
 
 A **cell** is the set of resources a group of tenants uses: a database, a search
