@@ -16,6 +16,7 @@ dev = [
     "httpx",
     "pytest",
     "pytest-asyncio",
+    "pytest-cov>=7.1.0",
 ]
 
 [build-system]
@@ -29,4 +30,12 @@ module-root = ""
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
+addopts = "--cov=cells --cov-report=term-missing"
 pythonpath = ["."]
+
+[tool.coverage.run]
+branch = true
+
+[tool.coverage.report]
+fail_under = 100
+show_missing = true
