@@ -19,6 +19,7 @@ dev = [
     "pytest",
     "pytest-asyncio",
     "pytest-cov>=7.1.0",
+    "ruff>=0.6",
 ]
 
 [build-system]
@@ -42,3 +43,13 @@ branch = true
 [tool.coverage.report]
 fail_under = 100
 show_missing = true
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "B", "UP"]
+
+[tool.ruff.lint.flake8-bugbear]
+extend-immutable-calls = ["fastapi.Depends"]

@@ -30,7 +30,12 @@ queue.
 from fastapi import Depends, FastAPI
 
 from cells import (
-    Bulkheads, CellContext, CellRegistry, CellRuntime, DB_KIND, PoolManager,
+    Bulkheads,
+    CellContext,
+    CellRegistry,
+    CellRuntime,
+    DB_KIND,
+    PoolManager,
 )
 from cells.web.dependencies import get_cell_context
 from cells.web.error_handlers import register_cell_error_handlers

@@ -2,7 +2,7 @@ import asyncio
 
 import pytest
 
-from cells.pools.bulkheads import BulkheadTimeoutError, Bulkheads
+from cells.pools.bulkheads import Bulkheads, BulkheadTimeoutError
 
 
 async def test_times_out_when_cell_is_at_its_limit():

@@ -22,8 +22,12 @@ pytestmark = pytest.mark.integration
 async def client():
     store = FakeCellStore(
         {
-            "cell-a": make_cell(id="cell-a", resources={"db": mysql_resource("db-a", "cells_a", 2)}),
-            "cell-b": make_cell(id="cell-b", resources={"db": mysql_resource("db-b", "cells_b", 2)}),
+            "cell-a": make_cell(
+                id="cell-a", resources={"db": mysql_resource("db-a", "cells_a", 2)}
+            ),
+            "cell-b": make_cell(
+                id="cell-b", resources={"db": mysql_resource("db-b", "cells_b", 2)}
+            ),
         }
     )
     app = FastAPI()

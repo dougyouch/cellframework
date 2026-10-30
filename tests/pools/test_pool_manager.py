@@ -46,7 +46,9 @@ async def test_close_closes_every_client_even_if_one_fails():
     async def failing_close(client: Any) -> None:
         raise RuntimeError("boom")
 
-    pools = PoolManager({"db": recorder.kind(), "es": ResourceKind(create=lambda s: object(), close=failing_close)})
+    pools = PoolManager(
+        {"db": recorder.kind(), "es": ResourceKind(create=lambda s: object(), close=failing_close)}
+    )
     pools.client(make_resource(id="es-1", type="es"))
     pools.client(make_resource(id="db-1"))
 
