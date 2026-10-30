@@ -8,9 +8,6 @@ resolved to a cell, and the cell decides which resources it touches. Cells may
 share resources, so three cells can use one database while each has its own
 queue.
 
-> **Status:** early sketch. The code compiles, but the test suite has not yet
-> been run against installed dependencies.
-
 ## What it does
 
 - **Registry:** resolves `cell_id` to a `Cell` through a `CellStore` adapter you
