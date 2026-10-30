@@ -1,0 +1,45 @@
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
+from contextvars import ContextVar
+from typing import Any
+
+from sqlalchemy.ext.asyncio import AsyncSession
+
+from cells.model.cell import Cell
+from cells.pools.bulkheads import Bulkheads
+from cells.pools.pool_manager import PoolManager
+
+_holding_session: ContextVar[bool] = ContextVar("cells_holding_session", default=False)
+
+
+class NestedSessionError(Exception):
+    """A second db_session() was opened while one is held: the pool-exhaustion deadlock."""
+
+    def __init__(self, cell_id: str):
+        super().__init__(f"cell {cell_id} opened a nested db_session()")
+        self.cell_id = cell_id
+
+
+class CellContext:
+    """Everything a request or job may touch for one cell. App code never sees a URL."""
+
+    def __init__(self, cell: Cell, pools: PoolManager, bulkheads: Bulkheads):
+        self.cell = cell
+        self._pools = pools
+        self._bulkheads = bulkheads
+
+    @asynccontextmanager
+    async def db_session(self) -> AsyncIterator[AsyncSession]:
+        if _holding_session.get():
+            raise NestedSessionError(self.cell.id)
+        async with self._bulkheads.slot(self.cell.id, self.cell.db_concurrency):
+            token = _holding_session.set(True)
+            try:
+                engine = self._pools.client(self.cell.resource("db"))
+                async with AsyncSession(engine, expire_on_commit=False) as session:
+                    yield session
+            finally:
+                _holding_session.reset(token)
+
+    def client(self, resource_type: str) -> Any:
+        return self._pools.client(self.cell.resource(resource_type))
