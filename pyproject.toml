@@ -12,7 +12,9 @@ dependencies = [
 
 [dependency-groups]
 dev = [
+    "aiomysql>=0.3.2",
     "aiosqlite",
+    "cryptography>=50.0.2",
     "httpx",
     "pytest",
     "pytest-asyncio",
@@ -30,7 +32,8 @@ module-root = ""
 [tool.pytest.ini_options]
 asyncio_mode = "auto"
 asyncio_default_fixture_loop_scope = "function"
-addopts = "--cov=cells --cov-report=term-missing"
+addopts = "-m 'not integration' --cov=cells --cov-report=term-missing"
+markers = ["integration: needs the docker compose MySQL (run with -m integration --no-cov)"]
 pythonpath = ["."]
 
 [tool.coverage.run]

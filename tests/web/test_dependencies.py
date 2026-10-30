@@ -14,7 +14,7 @@ from cells.runtime import CellRuntime
 from cells.web.dependencies import get_cell_context
 from cells.web.error_handlers import register_cell_error_handlers
 from tests.builders import make_cell, make_resource
-from tests.registry.test_cell_registry import FakeCellStore
+from tests.fakes import FakeCellStore
 
 
 @pytest.fixture

@@ -84,6 +84,23 @@ uv sync
 uv run pytest
 ```
 
+### Integration tests
+
+The default run skips tests marked `integration`. They run against a real MySQL
+8.4 started by Docker Compose (on port 3307, data in tmpfs):
+
+```
+docker compose up -d --wait
+uv run pytest -m integration --no-cov
+docker compose down
+```
+
+They check cell isolation across databases, that cells sharing a resource stay
+within its pool size, that the bulkhead keeps a quiet cell fast while a
+neighbour saturates the pool (and starves it without one), and request routing
+through FastAPI. Override the connection with `CELLS_TEST_MYSQL_HOST`,
+`CELLS_TEST_MYSQL_PORT` and `CELLS_TEST_MYSQL_PASSWORD`.
+
 ## License
 
 MIT. See [LICENSE](LICENSE).
