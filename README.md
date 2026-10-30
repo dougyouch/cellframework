@@ -80,9 +80,11 @@ A database `ResourceSpec` needs `pool_size`, `max_overflow` and `pool_timeout` i
 
 ## Development
 
+The project uses [uv](https://docs.astral.sh/uv/).
+
 ```
-pip install -e '.[test]'
-pytest
+uv sync
+uv run pytest
 ```
 
 ## License
