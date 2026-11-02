@@ -34,9 +34,16 @@ def _connection_identity(spec: ResourceSpec) -> str:
     return f"{_by_region_and_endpoint(spec)}|{spec.options['max_pool_connections']}"
 
 
+def _is_encrypted(spec: ResourceSpec) -> bool:
+    """Real AWS endpoints (`None`) are always HTTPS; a custom endpoint must say so."""
+    endpoint = spec.options["endpoint_url"]
+    return endpoint is None or endpoint.lower().startswith("https://")
+
+
 SQS_KIND = ResourceKind(
     create=_create_client,
     close=_close_client,
     pool_key=_by_region_and_endpoint,
     identity=_connection_identity,
+    is_encrypted=_is_encrypted,
 )

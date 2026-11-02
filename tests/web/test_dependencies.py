@@ -6,10 +6,11 @@ import pytest
 from fastapi import Depends, FastAPI, Request
 from sqlalchemy import text
 
+from cells.context.active_tenant import CrossTenantAccessError, TenantScopeRequiredError
 from cells.context.cell_context import CellContext
 from cells.pools.bulkheads import Bulkheads
 from cells.pools.db_kind import DB_KIND
-from cells.pools.pool_manager import PoolIdentityConflictError, PoolManager
+from cells.pools.pool_manager import InsecureTransportError, PoolIdentityConflictError, PoolManager
 from cells.resolvers.store_resolver import StoreResolver
 from cells.runtime import CellRuntime
 from cells.web.claim_matches_cell import ClaimMatchesCell
@@ -56,6 +57,18 @@ def app(tmp_path):
     @app.get("/conflict")
     async def conflict(ctx: CellContext = Depends(get_cell_context)):
         raise PoolIdentityConflictError("db-1", ("db", "db-1"))
+
+    @app.get("/plaintext")
+    async def plaintext(ctx: CellContext = Depends(get_cell_context)):
+        raise InsecureTransportError("db-1", "db")
+
+    @app.get("/cross-tenant")
+    async def cross_tenant(ctx: CellContext = Depends(get_cell_context)):
+        raise CrossTenantAccessError("acme", "globex")
+
+    @app.get("/unscoped")
+    async def unscoped(ctx: CellContext = Depends(get_cell_context)):
+        raise TenantScopeRequiredError("Note used outside a tenant_scope()")
 
     @app.get("/one")
     async def one(ctx: CellContext = Depends(get_cell_context)):
@@ -122,6 +135,25 @@ async def test_a_pool_identity_conflict_is_a_logged_500(client, caplog):
 
     assert response.status_code == 500
     assert "BLOCKED pool sharing" in caplog.text
+
+
+async def test_an_unencrypted_connection_is_a_logged_500(client, caplog):
+    with caplog.at_level(logging.ERROR):
+        response = await client.get("/plaintext", headers={"x-test-cell": "cell-1"})
+
+    assert response.status_code == 500
+    assert "BLOCKED unencrypted connection" in caplog.text
+
+
+async def test_cross_tenant_and_unscoped_tenant_access_are_logged_500s(client, caplog):
+    headers = {"x-test-cell": "cell-1"}
+    with caplog.at_level(logging.ERROR):
+        crossed = await client.get("/cross-tenant", headers=headers)
+        unscoped = await client.get("/unscoped", headers=headers)
+
+    assert (crossed.status_code, unscoped.status_code) == (500, 500)
+    assert "BLOCKED cross-tenant access" in caplog.text
+    assert "BLOCKED unscoped tenant data access" in caplog.text
 
 
 async def test_unknown_cell_is_404(client):

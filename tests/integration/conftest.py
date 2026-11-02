@@ -114,7 +114,7 @@ async def clean_tables() -> AsyncIterator[None]:
 
 @pytest.fixture
 async def pools() -> AsyncIterator[PoolManager]:
-    manager = PoolManager({"db": DB_KIND, "es": ES_KIND, "sqs": SQS_KIND})
+    manager = PoolManager({"db": DB_KIND, "es": ES_KIND, "sqs": SQS_KIND}, require_encryption=False)
     yield manager
     await manager.close()
 
@@ -127,4 +127,4 @@ def counting_pools() -> tuple[PoolManager, list[str]]:
         created.append(spec.id)
         return await DB_KIND.create(spec)
 
-    return PoolManager({"db": DB_KIND._replace(create=create)}), created
+    return PoolManager({"db": DB_KIND._replace(create=create)}, require_encryption=False), created

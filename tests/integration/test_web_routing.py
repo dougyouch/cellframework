@@ -36,7 +36,7 @@ async def client():
     app = FastAPI()
     runtime = CellRuntime(
         CachedResolver(StoreResolver(store), ttl_seconds=60, max_keys=10),
-        PoolManager({"db": DB_KIND}),
+        PoolManager({"db": DB_KIND}, require_encryption=False),
         Bulkheads(acquire_timeout_seconds=5),
     )
     install_cells(app, runtime, StateKey("cell_id"), ClaimMatchesCell("cell_id"))

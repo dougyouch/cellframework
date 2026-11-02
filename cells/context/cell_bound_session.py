@@ -1,6 +1,7 @@
 from sqlalchemy.orm import Session
 
 from cells.context.active_cell import ensure_cell_matches
+from cells.context.tenant_guard import install_tenant_guard
 
 
 class CellBoundSession(Session):
@@ -13,3 +14,6 @@ class CellBoundSession(Session):
     def get_bind(self, *args, **kwargs):
         ensure_cell_matches(self.info["cell_id"])
         return super().get_bind(*args, **kwargs)
+
+
+install_tenant_guard(CellBoundSession)

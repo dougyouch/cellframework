@@ -23,11 +23,27 @@ class PoolIdentityConflictError(Exception):
         self.pool_id = pool_id
 
 
-class PoolManager:
-    """Lazy client/pool per resource, shared by every cell bound to that resource."""
+class InsecureTransportError(Exception):
+    """A resource would connect without encryption and the PoolManager requires it."""
 
-    def __init__(self, kinds: Mapping[str, ResourceKind]):
+    def __init__(self, resource_id: str, resource_type: str):
+        super().__init__(
+            f"{resource_type} resource {resource_id!r} does not use an encrypted connection"
+        )
+        self.resource_id = resource_id
+        self.resource_type = resource_type
+
+
+class PoolManager:
+    """Lazy client/pool per resource, shared by every cell bound to that resource.
+
+    `require_encryption` is on unless a caller turns it off, so plaintext connections to
+    anything but a local development service are a deliberate choice.
+    """
+
+    def __init__(self, kinds: Mapping[str, ResourceKind], *, require_encryption: bool = True):
         self._kinds = kinds
+        self._require_encryption = require_encryption
         self._clients: dict[PoolId, tuple[ResourceKind, Any, str]] = {}
         self._creation_locks: dict[PoolId, asyncio.Lock] = {}
 
@@ -57,4 +73,9 @@ class PoolManager:
         lock = self._creation_locks.setdefault(pool_id, asyncio.Lock())
         async with lock:
             if pool_id not in self._clients:
+                self._ensure_transport(kind, spec)
                 self._clients[pool_id] = (kind, await kind.create(spec), identity)
+
+    def _ensure_transport(self, kind: ResourceKind, spec: ResourceSpec) -> None:
+        if self._require_encryption and not kind.is_encrypted(spec):
+            raise InsecureTransportError(spec.id, spec.type)

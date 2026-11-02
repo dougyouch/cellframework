@@ -1,11 +1,17 @@
 from cells.context.active_cell import CrossCellAccessError
+from cells.context.active_tenant import (
+    CrossTenantAccessError,
+    TenantScopeRequiredError,
+    tenant_scope,
+)
 from cells.context.cell_context import CellContext, NestedSessionError
 from cells.context.cell_scope import NoCellScopeError, cell_scope, current_cell
+from cells.context.tenant_owned import TenantOwned
 from cells.model.cell import Cell
 from cells.model.resource_spec import ResourceSpec
 from cells.pools.bulkheads import Bulkheads, BulkheadTimeoutError
 from cells.pools.db_kind import DB_KIND
-from cells.pools.pool_manager import PoolIdentityConflictError, PoolManager
+from cells.pools.pool_manager import InsecureTransportError, PoolIdentityConflictError, PoolManager
 from cells.pools.resource_kind import ResourceKind
 from cells.resolvers.cached_resolver import CachedResolver
 from cells.resolvers.cell_catalog import CellCatalog
@@ -33,8 +39,10 @@ __all__ = [
     "CellRuntime",
     "CellStore",
     "CrossCellAccessError",
+    "CrossTenantAccessError",
     "DB_KIND",
     "DirectoryResolver",
+    "InsecureTransportError",
     "NestedSessionError",
     "NoCellScopeError",
     "PoolIdentityConflictError",
@@ -45,6 +53,9 @@ __all__ = [
     "StaticCellCatalog",
     "StoreResolver",
     "TenantDirectory",
+    "TenantOwned",
+    "TenantScopeRequiredError",
     "cell_scope",
     "current_cell",
+    "tenant_scope",
 ]

@@ -15,6 +15,8 @@ leaves to you.
 | A session from one cell is used by code serving another | `CellBoundSession` checks its cell on every statement and flush, so a session kept in a global or passed across scopes fails on first use | `CrossCellAccessError`, 500 |
 | A lookup uses the wrong pool | A pool is never handed out if the resource asking for it has different connection details (URL, region, options) than the one that built it. Two resources with one id but different databases cannot share. | `PoolIdentityConflictError`, 500 |
 | A tenant is not found, or is found twice | No default cell. An unknown key is a 404; a key held by two cells is `AmbiguousCellError`; a failed probe with no match is raised, not treated as "not found". | 404 / 500 |
+| One tenant reads or writes another tenant's rows in a shared database | Models that hold tenant data use the `TenantOwned` mixin. Every ORM select, update and delete on them is filtered to the active `tenant_scope`; a row for another tenant is refused at flush; no tenant scope means no access; bulk inserts are refused because they skip the row check. Outside the ORM nothing is filtered (see below). | `CrossTenantAccessError` / `TenantScopeRequiredError`, 500 |
+| Data crosses the network unencrypted | `PoolManager` requires encryption by default. Each resource kind says how it can tell: https for Elasticsearch, TLS parameters in a database URL, https or real AWS for SQS. A kind that cannot say is refused. File databases are exempt. | `InsecureTransportError`, 500 |
 | Credentials appear in logs or tracebacks | `ResourceSpec.url` and `.options` are excluded from `repr()`; error messages carry resource ids, never connection details | none |
 
 Every block is logged with the cells involved and the request path before the response
@@ -27,12 +29,19 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
 
 - **Business associate agreements** with every vendor that stores or processes the data
   (AWS, Elastic, and any SaaS in the path).
-- **Tenants that share a database.** Cells may share a database, and one cell may hold
-  several tenants. Routing to the right cell does not separate rows inside a shared
-  database. Scope every query by tenant, or give tenants separate schemas or databases.
-- **Encryption.** In transit (TLS to every database, search cluster and queue; the library
-  does not currently reject plain `http://` or unencrypted database URLs) and at rest
-  (KMS, storage encryption).
+- **Tenants that share a database.** The tenant guard covers the SQLAlchemy ORM only.
+  Raw SQL (`text()`), Core statements on tables without a mapped class, and other clients
+  such as Elasticsearch are not filtered, so scope those yourself (a tenant filter or a
+  per-tenant index). The guard is only as good as the models: a table that holds tenant
+  data and lacks `TenantOwned` is unprotected. The tenant id must come from the verified
+  token (`install_tenants(app, StateKey("tenant_id"))`), never from the request. For the
+  strongest separation use separate databases per tenant or database-level row security
+  (for example PostgreSQL row-level security), which the guard complements but does not
+  replace.
+- **Encryption.** In transit the library refuses plaintext connections, but it can only
+  read the URL: it cannot tell that a driver verifies certificates, so configure
+  certificate verification in the URL or driver. At rest (KMS, storage encryption) is
+  yours.
 - **Secrets.** `ResourceSpec.url` holds the connection string, including the password.
   Load it from a secrets manager and rotate it; the library has no secret resolution yet.
 - **Audit controls.** The library logs blocked access. It does not record who read which
@@ -46,10 +55,23 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
 
 Have your security and compliance team review the deployment, not just this repo.
 
-## Background work
+## Background work (DBOS)
 
-Durable workflow engines persist inputs and step results. If one stores them in a single
-shared database, that database holds data from every cell. Pass identifiers into workflows,
-not records, and read the data inside a step through the cell's own resources. A workflow
-must carry its cell id, re-resolve it when it runs, and run inside `cell_scope`, so that it
-cannot resume under a different cell.
+DBOS persists workflow inputs, step results and errors in its system database. If that
+database were shared, it would hold data from every cell. So each cell has its own system
+database, declared as a `dbos` resource, and its own worker process; DBOS allows one
+instance per process, so one worker per cell is the model, not a limitation to work around.
+
+| Risk | Safeguard |
+|---|---|
+| A worker is pointed at another cell's workflow state | `cell_dbos_config(app_name, cell)` takes the system database from the cell's own `dbos` resource |
+| A workflow runs for, or resumes under, the wrong cell | `CellWorkflows` workflows take the cell id first, refuse any id but the worker's cell (`CrossCellAccessError`), re-resolve the cell and run inside `cell_scope`, including when DBOS re-runs the workflow after a crash |
+| Work is queued into the wrong cell | `CellEnqueuer` uses the client for the cell in hand, and tags the workflow with a `cell_id` attribute |
+| The system database is reached unencrypted | the `dbos` kind goes through the same encryption requirement |
+
+What remains yours: pass identifiers into workflows, not records, because DBOS stores
+arguments and results in plain form in that database; read the data inside the workflow
+through the cell's own resources. Do not turn on DBOS Conductor with workflow data
+unless it is covered by your agreements (it has a metadata-only mode). Workflows that
+touch a shared database must enter `tenant_scope` themselves. SQLite is a development
+and test system database; use PostgreSQL in production.

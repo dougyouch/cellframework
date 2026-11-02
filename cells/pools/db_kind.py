@@ -1,6 +1,7 @@
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
 
 from cells.model.resource_spec import ResourceSpec
+from cells.pools.database_url import is_encrypted_database_url
 from cells.pools.resource_kind import ResourceKind
 
 
@@ -18,4 +19,6 @@ async def _dispose_engine(engine: AsyncEngine) -> None:
     await engine.dispose()
 
 
-DB_KIND = ResourceKind(create=_create_engine, close=_dispose_engine)
+DB_KIND = ResourceKind(
+    create=_create_engine, close=_dispose_engine, is_encrypted=is_encrypted_database_url
+)

@@ -27,8 +27,14 @@ queue.
   client, switch cells mid-request, or reuse another cell's session; a pool is never shared
   by resources that disagree on where it connects; and the authenticated caller must belong
   to the cell. See [docs/isolation.md](docs/isolation.md).
+- **Tenant guard:** for databases that hold several tenants, `TenantOwned` models are
+  filtered to the active `tenant_scope` and a row for another tenant cannot be written.
+- **Encryption required:** a client for an unencrypted connection is refused unless you
+  opt out for local development.
 - **Cell scope:** a context variable so workers and jobs use the same
   `current_cell()` as web requests.
+- **Durable work:** DBOS workflows with a system database per cell, run inside the cell's
+  scope. See [Background work](#background-work-with-dbos).
 
 ## Usage
 
@@ -126,6 +132,30 @@ Write your own resolver by implementing `resolve`. The `Host` header is chosen b
 client, so a subdomain only selects the cell. Authenticate and authorize the caller
 against that tenant separately.
 
+Cells whose database holds several tenants mark their models and say how a request names
+its tenant:
+
+```python
+from cells import TenantOwned
+from cells.web.install_tenants import install_tenants
+from cells.web.tenant_dependencies import get_tenant_context
+
+
+class Visit(TenantOwned, Base):  # adds tenant_id
+    ...
+
+
+install_tenants(app, StateKey("tenant_id"))  # from the verified token, never the client
+
+
+@app.get("/visits")
+async def visits(ctx: CellContext = Depends(get_tenant_context)):
+    async with ctx.db_session() as session:
+        await session.execute(select(Visit))  # only this tenant's rows
+```
+
+Raw SQL is not filtered. See [docs/isolation.md](docs/isolation.md).
+
 ## Resources
 
 A `ResourceSpec` is one backing resource: `id`, `type`, `region`, `url` and
@@ -138,12 +168,48 @@ client is shared by (default: the resource id).
 | `db` | `DB_KIND` | none | SQLAlchemy async URL | `pool_size`, `max_overflow`, `pool_timeout` |
 | `es` | `ES_KIND` | `cells[es]` | Elasticsearch URL | `connections_per_node`, `request_timeout`, `max_retries` |
 | `sqs` | `SQS_KIND` | `cells[sqs]` | queue URL | `endpoint_url` (`None` for AWS), `max_pool_connections` |
+| `dbos` | `DBOS_KIND` | `cells[dbos]` | DBOS system database URL | `pool_size` |
 
 SQS clients are shared per region and endpoint, not per queue, so many tenants'
 queues in one region use one HTTP connection pool. Use the queue URL from
 `ctx.cell.resource("sqs").url` in your calls.
 
+`PoolManager` refuses to build a client for an unencrypted connection: `https` for
+Elasticsearch, TLS parameters in a database URL, `https` or AWS for SQS. For local
+development pass `PoolManager(kinds, require_encryption=False)`. A kind you write must
+supply `is_encrypted`, or it is refused.
+
 To add another service, build a `ResourceKind` and register it under its type.
+
+## Background work with DBOS
+
+DBOS stores workflow arguments and results in its system database, so each cell gets its
+own: a `dbos` resource in the cell, and one worker process per cell (DBOS allows one
+instance per process). The web fleet enqueues into a cell's database; the cell's worker
+runs the work inside the cell's scope.
+
+```python
+# worker process for one cell
+cell = await runtime.resolver.resolve(CELL_ID)
+DBOS(config=cell_dbos_config("billing", cell))
+workflows = CellWorkflows(runtime, CELL_ID)
+
+
+@workflows.workflow("send_statement")
+async def send_statement(ctx: CellContext, statement_id: str):  # ids, not records
+    async with ctx.db_session() as session:
+        ...
+
+
+DBOS.launch()
+await DBOS.register_queue_async("statements")
+
+# web fleet
+handle = await CellEnqueuer("statements").enqueue(ctx, "send_statement", statement_id)
+```
+
+Register under an explicit name: that is what callers enqueue. SQLite works as a system
+database for tests; use PostgreSQL in production.
 
 ## Layout
 
@@ -154,12 +220,14 @@ To add another service, build a `ResourceKind` and register it under its type.
 | `cells/pools/` | `PoolManager`, `ResourceKind`, `Bulkheads`, and the db, es and sqs kinds |
 | `cells/context/` | `CellContext` and `cell_scope` |
 | `cells/web/` | key extractors, FastAPI dependencies, error handlers, `install_cells` |
+| `cells/workflows/` | DBOS: `CellWorkflows`, `CellEnqueuer`, `DBOS_KIND`, `cell_dbos_config` |
 | `cells/runtime.py` | `CellRuntime`, the composition root |
 
 ## Not included
 
 - A `CellStore`, `TenantDirectory` or `CellCatalog` for any particular database
 - Secret resolution: `ResourceSpec.url` currently holds the connection string
+- Audit events beyond logging blocked access
 - Idle pool eviction, or pool replacement when a resource's credentials change
 - Per-cell concurrency limits for Elasticsearch and SQS; the bulkhead covers the
   database session

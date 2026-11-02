@@ -16,6 +16,11 @@ def by_connection_details(spec: ResourceSpec) -> str:
     return hashlib.sha256(json.dumps(details, sort_keys=True, default=str).encode()).hexdigest()
 
 
+def never_verified(spec: ResourceSpec) -> bool:
+    """Fail closed: a kind that does not say how to tell an encrypted connection is refused."""
+    return False
+
+
 class ResourceKind(NamedTuple):
     """How to build and tear down the client for one resource type.
 
@@ -24,9 +29,12 @@ class ResourceKind(NamedTuple):
     whose client is per endpoint rather than per resource (SQS) overrides it.
     `identity` summarizes the connection details a pool was built from. Two specs that map to
     one pool must have the same identity, or the PoolManager refuses to hand out the pool.
+    `is_encrypted` says whether a spec connects over an encrypted transport. A PoolManager that
+    requires encryption refuses to build a client for a spec that does not.
     """
 
     create: Callable[[ResourceSpec], Awaitable[Any]]
     close: Callable[[Any], Awaitable[None]]
     pool_key: Callable[[ResourceSpec], str] = by_resource_id
     identity: Callable[[ResourceSpec], str] = by_connection_details
+    is_encrypted: Callable[[ResourceSpec], bool] = never_verified

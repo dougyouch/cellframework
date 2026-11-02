@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from cells.model.resource_spec import ResourceSpec
-from cells.pools.pool_manager import PoolIdentityConflictError, PoolManager
+from cells.pools.pool_manager import InsecureTransportError, PoolIdentityConflictError, PoolManager
 from cells.pools.resource_kind import ResourceKind
 from tests.builders import make_resource
 
@@ -16,7 +16,8 @@ class RecordingKind:
         self.closed: list[Any] = []
 
     def kind(self, **overrides: Any) -> ResourceKind:
-        return ResourceKind(create=self._create, close=self._close, **overrides)
+        fields: dict[str, Any] = {"is_encrypted": lambda spec: True}
+        return ResourceKind(create=self._create, close=self._close, **{**fields, **overrides})
 
     async def _create(self, spec: ResourceSpec) -> object:
         self.created.append(spec.id)
@@ -128,7 +129,9 @@ async def test_failed_creation_is_not_cached():
     async def close(client: Any) -> None:
         pass
 
-    pools = PoolManager({"db": ResourceKind(create=flaky_create, close=close)})
+    pools = PoolManager(
+        {"db": ResourceKind(create=flaky_create, close=close, is_encrypted=lambda spec: True)}
+    )
 
     with pytest.raises(ConnectionError):
         await pools.client(make_resource())
@@ -143,7 +146,9 @@ async def test_close_closes_every_client_and_logs_failures(caplog):
     async def failing_close(client: Any) -> None:
         raise RuntimeError("boom")
 
-    failing = ResourceKind(create=recorder._create, close=failing_close)
+    failing = ResourceKind(
+        create=recorder._create, close=failing_close, is_encrypted=lambda s: True
+    )
     pools = PoolManager({"db": recorder.kind(), "es": failing})
     await pools.client(make_resource(id="es-1", type="es"))
     await pools.client(make_resource(id="db-1"))
@@ -153,3 +158,32 @@ async def test_close_closes_every_client_and_logs_failures(caplog):
 
     assert len(recorder.closed) == 1
     assert "failed closing pool" in caplog.text
+
+
+async def test_a_kind_that_cannot_vouch_for_encryption_is_refused():
+    recorder = RecordingKind()
+    pools = PoolManager({"db": ResourceKind(create=recorder._create, close=recorder._close)})
+
+    with pytest.raises(InsecureTransportError) as error:
+        await pools.client(make_resource(id="db-1"))
+
+    assert (error.value.resource_id, error.value.resource_type) == ("db-1", "db")
+    assert recorder.created == []
+
+
+async def test_an_unencrypted_connection_is_refused_before_anything_is_built():
+    recorder = RecordingKind()
+    pools = PoolManager({"db": recorder.kind(is_encrypted=lambda spec: False)})
+
+    with pytest.raises(InsecureTransportError):
+        await pools.client(make_resource())
+
+    assert recorder.created == []
+
+
+async def test_encryption_can_be_waived_for_local_development():
+    pools = PoolManager(
+        {"db": RecordingKind().kind(is_encrypted=lambda s: False)}, require_encryption=False
+    )
+
+    assert await pools.client(make_resource()) is not None

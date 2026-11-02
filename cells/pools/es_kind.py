@@ -19,4 +19,8 @@ async def _close_client(client: AsyncElasticsearch) -> None:
     await client.close()
 
 
-ES_KIND = ResourceKind(create=_create_client, close=_close_client)
+def _is_encrypted(spec: ResourceSpec) -> bool:
+    return spec.url.lower().startswith("https://")
+
+
+ES_KIND = ResourceKind(create=_create_client, close=_close_client, is_encrypted=_is_encrypted)
