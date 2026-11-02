@@ -3,6 +3,7 @@ import logging
 from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse
 
+from cells.audit.audit_event import AuditAction, AuditOutcome
 from cells.context.active_cell import CrossCellAccessError
 from cells.context.active_tenant import CrossTenantAccessError, TenantScopeRequiredError
 from cells.pools.bulkheads import BulkheadTimeoutError
@@ -12,6 +13,19 @@ from cells.resolvers.probing_resolver import AmbiguousCellError
 from cells.web.cell_authorizer import CellForbiddenError
 
 logger = logging.getLogger(__name__)
+
+
+async def _audit(
+    request: Request,
+    action: AuditAction,
+    outcome: AuditOutcome,
+    cell_id: str | None = None,
+    tenant_id: str | None = None,
+    detail: str | None = None,
+) -> None:
+    await request.app.state.request_auditor.record(
+        request, action, outcome, cell_id=cell_id, tenant_id=tenant_id, detail=detail
+    )
 
 
 def register_cell_error_handlers(app: FastAPI) -> None:
@@ -28,11 +42,13 @@ def register_cell_error_handlers(app: FastAPI) -> None:
 
 async def _handle_cell_not_found(request: Request, exc: CellNotFoundError) -> JSONResponse:
     logger.warning("404 no cell for %r on %s", exc.key, request.url.path)
+    await _audit(request, AuditAction.CELL_NOT_FOUND, AuditOutcome.DENIED, detail=f"key={exc.key}")
     return JSONResponse(status_code=404, content={"detail": "cell not found"})
 
 
 async def _handle_ambiguous_cell(request: Request, exc: AmbiguousCellError) -> JSONResponse:
     logger.error("500 %r is in several cells %s on %s", exc.key, exc.cell_ids, request.url.path)
+    await _audit(request, AuditAction.CELL_AMBIGUOUS, AuditOutcome.BLOCKED, detail=f"key={exc.key}")
     return JSONResponse(status_code=500, content={"detail": "tenant is not unique"})
 
 
@@ -43,6 +59,13 @@ async def _handle_cell_forbidden(request: Request, exc: CellForbiddenError) -> J
         exc.cell_id,
         request.url.path,
     )
+    await _audit(
+        request,
+        AuditAction.CELL_FORBIDDEN,
+        AuditOutcome.DENIED,
+        cell_id=exc.cell_id,
+        detail=f"claimed_cell={exc.claimed_cell_id}",
+    )
     return JSONResponse(status_code=403, content={"detail": "forbidden"})
 
 
@@ -52,6 +75,13 @@ async def _handle_cross_cell_access(request: Request, exc: CrossCellAccessError)
         exc.active_cell_id,
         exc.requested_cell_id,
         request.url.path,
+    )
+    await _audit(
+        request,
+        AuditAction.CROSS_CELL_ACCESS,
+        AuditOutcome.BLOCKED,
+        cell_id=exc.requested_cell_id,
+        detail=f"scoped_to={exc.active_cell_id}",
     )
     return JSONResponse(status_code=500, content={"detail": "internal error"})
 
@@ -65,6 +95,13 @@ async def _handle_cross_tenant_access(
         exc.requested_tenant_id,
         request.url.path,
     )
+    await _audit(
+        request,
+        AuditAction.CROSS_TENANT_ACCESS,
+        AuditOutcome.BLOCKED,
+        tenant_id=exc.requested_tenant_id,
+        detail=f"scoped_to={exc.active_tenant_id}",
+    )
     return JSONResponse(status_code=500, content={"detail": "internal error"})
 
 
@@ -72,6 +109,9 @@ async def _handle_tenant_scope_required(
     request: Request, exc: TenantScopeRequiredError
 ) -> JSONResponse:
     logger.error("500 BLOCKED unscoped tenant data access: %s on %s", exc.detail, request.url.path)
+    await _audit(
+        request, AuditAction.TENANT_SCOPE_REQUIRED, AuditOutcome.BLOCKED, detail=exc.detail
+    )
     return JSONResponse(status_code=500, content={"detail": "internal error"})
 
 
@@ -79,11 +119,13 @@ async def _handle_pool_identity_conflict(
     request: Request, exc: PoolIdentityConflictError
 ) -> JSONResponse:
     logger.error("500 BLOCKED pool sharing: %s on %s", exc, request.url.path)
+    await _audit(request, AuditAction.POOL_SHARING, AuditOutcome.BLOCKED, detail=str(exc))
     return JSONResponse(status_code=500, content={"detail": "internal error"})
 
 
 async def _handle_insecure_transport(request: Request, exc: InsecureTransportError) -> JSONResponse:
     logger.error("500 BLOCKED unencrypted connection: %s on %s", exc, request.url.path)
+    await _audit(request, AuditAction.INSECURE_TRANSPORT, AuditOutcome.BLOCKED, detail=str(exc))
     return JSONResponse(status_code=500, content={"detail": "internal error"})
 
 

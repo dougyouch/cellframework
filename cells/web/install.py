@@ -1,8 +1,10 @@
-from fastapi import FastAPI
+from fastapi import FastAPI, Request
 
+from cells.audit.logging_auditor import LoggingAuditor
 from cells.runtime import CellRuntime
 from cells.web.cell_authorizer import CellAuthorizer
 from cells.web.error_handlers import register_cell_error_handlers
+from cells.web.install_audit import install_audit
 from cells.web.key_extractor import CellKeyExtractor
 
 
@@ -21,4 +23,9 @@ def install_cells(
     app.state.cell_runtime = runtime
     app.state.cell_key_extractor = key_extractor
     app.state.cell_authorizer = authorizer
+    install_audit(app, LoggingAuditor(), _unknown_actor)
     register_cell_error_handlers(app)
+
+
+def _unknown_actor(request: Request) -> None:
+    return None

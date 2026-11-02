@@ -17,6 +17,7 @@ leaves to you.
 | A tenant is not found, or is found twice | No default cell. An unknown key is a 404; a key held by two cells is `AmbiguousCellError`; a failed probe with no match is raised, not treated as "not found". | 404 / 500 |
 | One tenant reads or writes another tenant's rows in a shared database | Models that hold tenant data use the `TenantOwned` mixin. Every ORM select, update and delete on them is filtered to the active `tenant_scope`; a row for another tenant is refused at flush; no tenant scope means no access; bulk inserts are refused because they skip the row check. Outside the ORM nothing is filtered (see below). | `CrossTenantAccessError` / `TenantScopeRequiredError`, 500 |
 | Data crosses the network unencrypted | `PoolManager` requires encryption by default. Each resource kind says how it can tell: https for Elasticsearch, TLS parameters in a database URL, https or real AWS for SQS. A kind that cannot say is refused. File databases are exempt. | `InsecureTransportError`, 500 |
+| An access decision leaves no record | Every cell access, tenant access, denial and blocked attempt becomes an `AuditEvent` (time, action, outcome, actor, cell, tenant, method, route template) sent to a `CellAuditor`. The request waits for the record, and if the sink fails the request fails. The trail holds ids and the route template (`/patients/{id}`), never the concrete path, query string or body. | n/a (500 if the sink fails) |
 | Credentials appear in logs or tracebacks | `ResourceSpec.url` and `.options` are excluded from `repr()`; error messages carry resource ids, never connection details | none |
 
 Every block is logged with the cells involved and the request path before the response
@@ -44,8 +45,11 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
   yours.
 - **Secrets.** `ResourceSpec.url` holds the connection string, including the password.
   Load it from a secrets manager and rotate it; the library has no secret resolution yet.
-- **Audit controls.** The library logs blocked access. It does not record who read which
-  record. Keep your own audit trail and protect it from tampering.
+- **Audit controls.** The library records who reached which cell and tenant through which
+  route, and what was decided. It does not know which records a handler read. Record that
+  in your own code. `LoggingAuditor` writes JSON lines to the `cells.audit` logger; for a
+  real trail, implement `CellAuditor` over a durable, append-only store, restrict who can
+  alter it, and set a retention period. Background workflows are not audited yet.
 - **Identity and access management**, including what sits behind `request.state`: the
   claim `ClaimMatchesCell` reads must come from a verified token.
 - **Logging hygiene.** Do not log request bodies or query parameters that can hold patient

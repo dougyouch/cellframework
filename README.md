@@ -31,6 +31,8 @@ queue.
   filtered to the active `tenant_scope` and a row for another tenant cannot be written.
 - **Encryption required:** a client for an unencrypted connection is refused unless you
   opt out for local development.
+- **Audit events:** every cell access, tenant access, denial and blocked attempt is recorded
+  through a pluggable `CellAuditor`; a request fails if its access cannot be recorded.
 - **Cell scope:** a context variable so workers and jobs use the same
   `current_cell()` as web requests.
 - **Durable work:** DBOS workflows with a system database per cell, run inside the cell's
@@ -181,6 +183,26 @@ supply `is_encrypted`, or it is refused.
 
 To add another service, build a `ResourceKind` and register it under its type.
 
+## Audit events
+
+`install_cells` logs events as JSON lines on the `cells.audit` logger. To keep them somewhere
+durable and record who made each request, implement `CellAuditor` and install it:
+
+```python
+class QueueAuditor:
+    async def record(self, event: AuditEvent) -> None:
+        await queue.send(event.model_dump_json())
+
+
+install_audit(app, QueueAuditor(), actor=StateKey("user_id"))  # user from the verified token
+```
+
+An `AuditEvent` has the time, action (`cell_access`, `tenant_access`, `cell_forbidden`,
+`cross_cell_access` and so on), outcome (`allowed`, `denied`, `blocked`), actor, cell,
+tenant, method and route template. It holds ids and `/patients/{id}`, never the concrete
+path, query string or body. The request waits for `record`, and if it raises the request
+fails.
+
 ## Background work with DBOS
 
 DBOS stores workflow arguments and results in its system database, so each cell gets its
@@ -227,7 +249,7 @@ database for tests; use PostgreSQL in production.
 
 - A `CellStore`, `TenantDirectory` or `CellCatalog` for any particular database
 - Secret resolution: `ResourceSpec.url` currently holds the connection string
-- Audit events beyond logging blocked access
+- Audit of background workflows, and of which records a handler read
 - Idle pool eviction, or pool replacement when a resource's credentials change
 - Per-cell concurrency limits for Elasticsearch and SQS; the bulkhead covers the
   database session

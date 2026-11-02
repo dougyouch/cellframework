@@ -3,6 +3,7 @@ from collections.abc import AsyncIterator
 
 from fastapi import Depends, HTTPException, Request
 
+from cells.audit.audit_event import AuditAction, AuditOutcome
 from cells.context.cell_context import CellContext
 from cells.context.cell_scope import cell_scope
 from cells.runtime import CellRuntime
@@ -29,5 +30,8 @@ async def get_cell_context(
 ) -> AsyncIterator[CellContext]:
     context = await runtime.context_for(key)
     request.app.state.cell_authorizer(request, context.cell)
+    await request.app.state.request_auditor.record(
+        request, AuditAction.CELL_ACCESS, AuditOutcome.ALLOWED, cell_id=context.cell.id
+    )
     with cell_scope(context):
         yield context
