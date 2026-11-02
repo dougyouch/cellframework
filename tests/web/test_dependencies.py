@@ -9,10 +9,11 @@ from cells.context.cell_context import CellContext
 from cells.pools.bulkheads import Bulkheads
 from cells.pools.db_kind import DB_KIND
 from cells.pools.pool_manager import PoolManager
-from cells.registry.cell_registry import CellRegistry
+from cells.resolvers.store_resolver import StoreResolver
 from cells.runtime import CellRuntime
 from cells.web.dependencies import get_cell_context
-from cells.web.error_handlers import register_cell_error_handlers
+from cells.web.install import install_cells
+from cells.web.state_key import StateKey
 from tests.builders import make_cell, make_resource
 from tests.fakes import FakeCellStore
 
@@ -22,14 +23,14 @@ def app(tmp_path):
     resource = make_resource(url=f"sqlite+aiosqlite:///{tmp_path}/db-1.db")
     store = FakeCellStore({"cell-1": make_cell(db_concurrency=1, resources={"db": resource})})
     app = FastAPI()
-    app.state.cell_runtime = CellRuntime(
-        CellRegistry(store, ttl_seconds=60, max_cells=10),
+    runtime = CellRuntime(
+        StoreResolver(store),
         PoolManager({"db": DB_KIND}),
         Bulkheads(acquire_timeout_seconds=0.05),
     )
+    install_cells(app, runtime, StateKey("cell_id"))
     app.state.holding = asyncio.Event()
     app.state.release = asyncio.Event()
-    register_cell_error_handlers(app)
 
     @app.middleware("http")
     async def fake_auth(request: Request, call_next):
@@ -65,7 +66,7 @@ async def test_request_resolves_cell_and_reaches_its_db(client):
     assert response.json() == {"one": 1}
 
 
-async def test_missing_cell_id_is_401(client):
+async def test_missing_cell_key_is_401(client):
     assert (await client.get("/one")).status_code == 401
 
 

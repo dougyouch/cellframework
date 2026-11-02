@@ -14,3 +14,25 @@ services:
       retries: 30
     tmpfs:
       - /var/lib/mysql
+
+  elasticsearch:
+    image: docker.elastic.co/elasticsearch/elasticsearch:9.0.0
+    environment:
+      discovery.type: single-node
+      xpack.security.enabled: "false"
+      ES_JAVA_OPTS: -Xms512m -Xmx512m
+    ports:
+      - "127.0.0.1:9201:9200"
+    healthcheck:
+      test: ["CMD-SHELL", "curl -sf 'http://localhost:9200/_cluster/health?wait_for_status=yellow&timeout=2s'"]
+      interval: 5s
+      timeout: 5s
+      retries: 30
+    tmpfs:
+      - /usr/share/elasticsearch/data
+
+  # An SQS-compatible server. Needs no credentials beyond dummy ones.
+  elasticmq:
+    image: softwaremill/elasticmq-native:1.6.11
+    ports:
+      - "127.0.0.1:9325:9324"

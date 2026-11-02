@@ -1,8 +1,10 @@
 import asyncio
 import os
-from collections.abc import AsyncIterator
+import time
+from collections.abc import AsyncIterator, Callable
 from typing import Any
 
+import httpx
 import pytest
 from sqlalchemy import text
 from sqlalchemy.ext.asyncio import AsyncEngine, create_async_engine
@@ -10,7 +12,9 @@ from sqlalchemy.pool import NullPool
 
 from cells.model.resource_spec import ResourceSpec
 from cells.pools.db_kind import DB_KIND
+from cells.pools.es_kind import ES_KIND
 from cells.pools.pool_manager import PoolManager
+from cells.pools.sqs_kind import SQS_KIND
 from tests.builders import make_resource
 
 # Defaults match docker-compose.yml.
@@ -18,6 +22,13 @@ HOST = os.environ.get("CELLS_TEST_MYSQL_HOST", "127.0.0.1")
 PORT = os.environ.get("CELLS_TEST_MYSQL_PORT", "3307")
 PASSWORD = os.environ.get("CELLS_TEST_MYSQL_PASSWORD", "cells_test")
 DATABASES = ("cells_a", "cells_b", "cells_shared")
+ES_URL = os.environ.get("CELLS_TEST_ES_URL", "http://127.0.0.1:9201")
+SQS_ENDPOINT = os.environ.get("CELLS_TEST_SQS_ENDPOINT", "http://127.0.0.1:9325")
+REGION = "us-east-1"
+
+# ElasticMQ accepts any credentials; boto needs some to sign requests.
+os.environ.setdefault("AWS_ACCESS_KEY_ID", "test")
+os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
 
 
 def mysql_url(database: str) -> str:
@@ -46,8 +57,43 @@ async def _drop_test_tables() -> None:
             await engine.dispose()
 
 
+def es_resource(resource_id: str) -> ResourceSpec:
+    return make_resource(
+        id=resource_id,
+        type="es",
+        region=REGION,
+        url=ES_URL,
+        options={"connections_per_node": 2, "request_timeout": 10, "max_retries": 1},
+    )
+
+
+def sqs_resource(resource_id: str, queue_url: str) -> ResourceSpec:
+    return make_resource(
+        id=resource_id,
+        type="sqs",
+        region=REGION,
+        url=queue_url,
+        options={"endpoint_url": SQS_ENDPOINT, "max_pool_connections": 4},
+    )
+
+
+def _wait_for_http(name: str, url: str, is_ready: Callable[[httpx.Response], bool]) -> None:
+    deadline = time.monotonic() + 90
+    while True:
+        try:
+            if is_ready(httpx.get(url, timeout=2)):
+                return
+        except httpx.HTTPError:
+            pass
+        if time.monotonic() > deadline:
+            pytest.fail(
+                f"{name} not ready at {url}; run `docker compose up -d --wait`", pytrace=False
+            )
+        time.sleep(1)
+
+
 @pytest.fixture(scope="session", autouse=True)
-def mysql_available() -> None:
+def services_available() -> None:
     try:
         asyncio.run(_drop_test_tables())
     except Exception as exc:
@@ -55,6 +101,8 @@ def mysql_available() -> None:
             f"MySQL not reachable at {HOST}:{PORT}; run `docker compose up -d --wait` ({exc!r})",
             pytrace=False,
         )
+    _wait_for_http("Elasticsearch", ES_URL, lambda response: response.status_code == 200)
+    _wait_for_http("ElasticMQ", SQS_ENDPOINT, lambda response: response.status_code < 500)
 
 
 @pytest.fixture(autouse=True)
@@ -66,7 +114,7 @@ async def clean_tables() -> AsyncIterator[None]:
 
 @pytest.fixture
 async def pools() -> AsyncIterator[PoolManager]:
-    manager = PoolManager({"db": DB_KIND})
+    manager = PoolManager({"db": DB_KIND, "es": ES_KIND, "sqs": SQS_KIND})
     yield manager
     await manager.close()
 
@@ -75,8 +123,8 @@ async def pools() -> AsyncIterator[PoolManager]:
 def counting_pools() -> tuple[PoolManager, list[str]]:
     created: list[str] = []
 
-    def create(spec: ResourceSpec) -> Any:
+    async def create(spec: ResourceSpec) -> Any:
         created.append(spec.id)
-        return DB_KIND.create(spec)
+        return await DB_KIND.create(spec)
 
     return PoolManager({"db": DB_KIND._replace(create=create)}), created

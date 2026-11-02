@@ -1,0 +1,34 @@
+from cells.pools.pool_manager import PoolManager
+from cells.pools.sqs_kind import SQS_KIND
+from tests.builders import make_resource
+
+
+def _queue(resource_id: str, region: str = "us-east-1", endpoint_url: str | None = None):
+    return make_resource(
+        id=resource_id,
+        type="sqs",
+        region=region,
+        url=f"https://sqs.{region}.amazonaws.com/123456789012/{resource_id}",
+        options={"endpoint_url": endpoint_url, "max_pool_connections": 5},
+    )
+
+
+async def test_queues_in_one_region_share_a_client():
+    pools = PoolManager({"sqs": SQS_KIND})
+
+    first = await pools.client(_queue("tenant-a"))
+    second = await pools.client(_queue("tenant-b"))
+
+    assert first is second
+    await pools.close()
+
+
+async def test_other_regions_and_endpoints_get_their_own_client():
+    pools = PoolManager({"sqs": SQS_KIND})
+
+    base = await pools.client(_queue("tenant-a"))
+    other_region = await pools.client(_queue("tenant-b", region="ca-central-1"))
+    local = await pools.client(_queue("tenant-c", endpoint_url="http://localhost:9324"))
+
+    assert len({id(base), id(other_region), id(local)}) == 3
+    await pools.close()

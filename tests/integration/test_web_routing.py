@@ -7,10 +7,12 @@ from cells.context.cell_context import CellContext
 from cells.pools.bulkheads import Bulkheads
 from cells.pools.db_kind import DB_KIND
 from cells.pools.pool_manager import PoolManager
-from cells.registry.cell_registry import CellRegistry
+from cells.resolvers.cached_resolver import CachedResolver
+from cells.resolvers.store_resolver import StoreResolver
 from cells.runtime import CellRuntime
 from cells.web.dependencies import get_cell_context
-from cells.web.error_handlers import register_cell_error_handlers
+from cells.web.install import install_cells
+from cells.web.state_key import StateKey
 from tests.builders import make_cell
 from tests.fakes import FakeCellStore
 from tests.integration.conftest import mysql_resource
@@ -32,12 +34,11 @@ async def client():
     )
     app = FastAPI()
     runtime = CellRuntime(
-        CellRegistry(store, ttl_seconds=60, max_cells=10),
+        CachedResolver(StoreResolver(store), ttl_seconds=60, max_keys=10),
         PoolManager({"db": DB_KIND}),
         Bulkheads(acquire_timeout_seconds=5),
     )
-    app.state.cell_runtime = runtime
-    register_cell_error_handlers(app)
+    install_cells(app, runtime, StateKey("cell_id"))
 
     @app.middleware("http")
     async def fake_auth(request: Request, call_next):

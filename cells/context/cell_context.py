@@ -35,11 +35,11 @@ class CellContext:
         async with self._bulkheads.slot(self.cell.id, self.cell.db_concurrency):
             token = _holding_session.set(True)
             try:
-                engine = self._pools.client(self.cell.resource("db"))
+                engine = await self._pools.client(self.cell.resource("db"))
                 async with AsyncSession(engine, expire_on_commit=False) as session:
                     yield session
             finally:
                 _holding_session.reset(token)
 
-    def client(self, resource_type: str) -> Any:
-        return self._pools.client(self.cell.resource(resource_type))
+    async def client(self, resource_type: str) -> Any:
+        return await self._pools.client(self.cell.resource(resource_type))

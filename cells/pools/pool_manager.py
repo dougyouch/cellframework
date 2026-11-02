@@ -1,3 +1,4 @@
+import asyncio
 import logging
 from collections.abc import Mapping
 from typing import Any
@@ -7,24 +8,35 @@ from cells.pools.resource_kind import ResourceKind
 
 logger = logging.getLogger(__name__)
 
+PoolId = tuple[str, str]
+
 
 class PoolManager:
-    """Lazy client/pool per resource id, shared by every cell bound to that resource."""
+    """Lazy client/pool per resource, shared by every cell bound to that resource."""
 
     def __init__(self, kinds: Mapping[str, ResourceKind]):
         self._kinds = kinds
-        self._clients: dict[str, tuple[ResourceKind, Any]] = {}
+        self._clients: dict[PoolId, tuple[ResourceKind, Any]] = {}
+        self._creation_locks: dict[PoolId, asyncio.Lock] = {}
 
-    def client(self, spec: ResourceSpec) -> Any:
-        if spec.id not in self._clients:
-            kind = self._kinds[spec.type]
-            self._clients[spec.id] = (kind, kind.create(spec))
-        return self._clients[spec.id][1]
+    async def client(self, spec: ResourceSpec) -> Any:
+        kind = self._kinds[spec.type]
+        pool_id = (spec.type, kind.pool_key(spec))
+        if pool_id not in self._clients:
+            await self._create(pool_id, kind, spec)
+        return self._clients[pool_id][1]
 
     async def close(self) -> None:
-        for resource_id, (kind, client) in self._clients.items():
+        for pool_id, (kind, client) in self._clients.items():
             try:
                 await kind.close(client)
             except Exception:
-                logger.exception("failed closing resource %s", resource_id)
+                logger.exception("failed closing pool %s", pool_id)
         self._clients.clear()
+        self._creation_locks.clear()
+
+    async def _create(self, pool_id: PoolId, kind: ResourceKind, spec: ResourceSpec) -> None:
+        lock = self._creation_locks.setdefault(pool_id, asyncio.Lock())
+        async with lock:
+            if pool_id not in self._clients:
+                self._clients[pool_id] = (kind, await kind.create(spec))

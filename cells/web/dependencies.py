@@ -14,19 +14,18 @@ def get_runtime(request: Request) -> CellRuntime:
     return request.app.state.cell_runtime
 
 
-def get_cell_id(request: Request) -> str:
-    """The auth layer must set request.state.cell_id from a verified token claim."""
-    cell_id = getattr(request.state, "cell_id", None)
-    if cell_id is None:
-        logger.warning("rejecting request with no cell_id on request.state: %s", request.url.path)
+def get_cell_key(request: Request) -> str:
+    key = request.app.state.cell_key_extractor(request)
+    if key is None:
+        logger.warning("rejecting request with no cell key: %s", request.url.path)
         raise HTTPException(status_code=401, detail="unauthenticated")
-    return cell_id
+    return key
 
 
 async def get_cell_context(
-    cell_id: str = Depends(get_cell_id),
+    key: str = Depends(get_cell_key),
     runtime: CellRuntime = Depends(get_runtime),
 ) -> AsyncIterator[CellContext]:
-    context = await runtime.context_for(cell_id)
+    context = await runtime.context_for(key)
     with cell_scope(context):
         yield context

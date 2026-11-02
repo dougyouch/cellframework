@@ -45,4 +45,4 @@ async def test_cells_on_one_database_see_the_same_data(pools):
     await _insert(a, "from-a")
 
     assert await _values(b) == ["from-a"]
-    assert a.client("db") is b.client("db")
+    assert await a.client("db") is await b.client("db")

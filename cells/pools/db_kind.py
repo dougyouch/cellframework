@@ -4,7 +4,7 @@ from cells.model.resource_spec import ResourceSpec
 from cells.pools.resource_kind import ResourceKind
 
 
-def _create_engine(spec: ResourceSpec) -> AsyncEngine:
+async def _create_engine(spec: ResourceSpec) -> AsyncEngine:
     return create_async_engine(
         spec.url,
         pool_size=spec.options["pool_size"],

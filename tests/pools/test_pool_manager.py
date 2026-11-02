@@ -1,4 +1,8 @@
+import asyncio
+import logging
 from typing import Any
+
+import pytest
 
 from cells.model.resource_spec import ResourceSpec
 from cells.pools.pool_manager import PoolManager
@@ -11,47 +15,102 @@ class RecordingKind:
         self.created: list[str] = []
         self.closed: list[Any] = []
 
-    def kind(self) -> ResourceKind:
-        return ResourceKind(create=self._create, close=self._close)
+    def kind(self, **overrides: Any) -> ResourceKind:
+        return ResourceKind(create=self._create, close=self._close, **overrides)
 
-    def _create(self, spec: ResourceSpec) -> object:
+    async def _create(self, spec: ResourceSpec) -> object:
         self.created.append(spec.id)
+        await asyncio.sleep(0)
         return object()
 
     async def _close(self, client: Any) -> None:
         self.closed.append(client)
 
 
-def test_same_resource_id_shares_one_client():
+async def test_same_resource_id_shares_one_client():
     recorder = RecordingKind()
     pools = PoolManager({"db": recorder.kind()})
 
-    first = pools.client(make_resource(id="db-1"))
-    second = pools.client(make_resource(id="db-1"))
+    first = await pools.client(make_resource(id="db-1"))
+    second = await pools.client(make_resource(id="db-1"))
 
     assert first is second
     assert recorder.created == ["db-1"]
 
 
-def test_different_resource_ids_get_separate_clients():
+async def test_different_resource_ids_get_separate_clients():
+    pools = PoolManager({"db": RecordingKind().kind()})
+
+    first = await pools.client(make_resource(id="db-1"))
+
+    assert first is not await pools.client(make_resource(id="db-2"))
+
+
+async def test_kind_can_share_one_client_across_resource_ids():
+    recorder = RecordingKind()
+    pools = PoolManager({"db": recorder.kind(pool_key=lambda spec: spec.region)})
+
+    first = await pools.client(make_resource(id="queue-1", region="us"))
+    second = await pools.client(make_resource(id="queue-2", region="us"))
+    other_region = await pools.client(make_resource(id="queue-3", region="ca"))
+
+    assert first is second
+    assert first is not other_region
+    assert recorder.created == ["queue-1", "queue-3"]
+
+
+async def test_same_key_under_different_types_does_not_collide():
+    pools = PoolManager({"db": RecordingKind().kind(), "es": RecordingKind().kind()})
+
+    db = await pools.client(make_resource(id="x", type="db"))
+
+    assert db is not await pools.client(make_resource(id="x", type="es"))
+
+
+async def test_concurrent_first_use_creates_one_client():
     recorder = RecordingKind()
     pools = PoolManager({"db": recorder.kind()})
 
-    assert pools.client(make_resource(id="db-1")) is not pools.client(make_resource(id="db-2"))
+    clients = await asyncio.gather(*(pools.client(make_resource()) for _ in range(10)))
+
+    assert recorder.created == ["db-1"]
+    assert len({id(client) for client in clients}) == 1
 
 
-async def test_close_closes_every_client_even_if_one_fails():
+async def test_failed_creation_is_not_cached():
+    attempts = []
+
+    async def flaky_create(spec: ResourceSpec) -> object:
+        attempts.append(spec.id)
+        if len(attempts) == 1:
+            raise ConnectionError("down")
+        return object()
+
+    async def close(client: Any) -> None:
+        pass
+
+    pools = PoolManager({"db": ResourceKind(create=flaky_create, close=close)})
+
+    with pytest.raises(ConnectionError):
+        await pools.client(make_resource())
+    await pools.client(make_resource())
+
+    assert attempts == ["db-1", "db-1"]
+
+
+async def test_close_closes_every_client_and_logs_failures(caplog):
     recorder = RecordingKind()
 
     async def failing_close(client: Any) -> None:
         raise RuntimeError("boom")
 
-    pools = PoolManager(
-        {"db": recorder.kind(), "es": ResourceKind(create=lambda s: object(), close=failing_close)}
-    )
-    pools.client(make_resource(id="es-1", type="es"))
-    pools.client(make_resource(id="db-1"))
+    failing = ResourceKind(create=recorder._create, close=failing_close)
+    pools = PoolManager({"db": recorder.kind(), "es": failing})
+    await pools.client(make_resource(id="es-1", type="es"))
+    await pools.client(make_resource(id="db-1"))
 
-    await pools.close()
+    with caplog.at_level(logging.ERROR):
+        await pools.close()
 
     assert len(recorder.closed) == 1
+    assert "failed closing pool" in caplog.text

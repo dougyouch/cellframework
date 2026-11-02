@@ -4,6 +4,6 @@ from cells.model.cell import Cell
 
 
 class CellStore(Protocol):
-    """Adapter over the control-plane database. Returns None for an unknown cell."""
+    """Adapter over wherever cells are defined (a control-plane DB, a file). None if unknown."""
 
     async def fetch_cell(self, cell_id: str) -> Cell | None: ...

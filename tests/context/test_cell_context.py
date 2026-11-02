@@ -52,7 +52,7 @@ async def test_cells_sharing_a_db_share_one_engine(tmp_path):
     await _write(a, "from-a")
 
     assert await _read(b) == ["from-a"]
-    assert a.client("db") is b.client("db")
+    assert await a.client("db") is await b.client("db")
     await pools.close()
 
 

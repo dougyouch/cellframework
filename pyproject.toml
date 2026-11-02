@@ -10,11 +10,21 @@ dependencies = [
     "sqlalchemy[asyncio]>=2",
 ]
 
+[project.optional-dependencies]
+es = [
+    "elasticsearch[async]>=9.5.1",
+]
+sqs = [
+    "aioboto3>=15.5.0",
+]
+
 [dependency-groups]
 dev = [
+    "aioboto3>=15.5.0",
     "aiomysql>=0.3.2",
     "aiosqlite",
     "cryptography>=50.0.2",
+    "elasticsearch[async]>=9.5.1",
     "httpx",
     "pytest",
     "pytest-asyncio",
