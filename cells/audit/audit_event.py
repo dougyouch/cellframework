@@ -12,6 +12,7 @@ class AuditOutcome(StrEnum):
 
 class AuditAction(StrEnum):
     CELL_ACCESS = "cell_access"
+    WORKFLOW_RUN = "workflow_run"
     TENANT_ACCESS = "tenant_access"
     CELL_NOT_FOUND = "cell_not_found"
     CELL_FORBIDDEN = "cell_forbidden"

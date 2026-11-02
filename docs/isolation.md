@@ -18,6 +18,7 @@ leaves to you.
 | One tenant reads or writes another tenant's rows in a shared database | Models that hold tenant data use the `TenantOwned` mixin. Every ORM select, update and delete on them is filtered to the active `tenant_scope`; a row for another tenant is refused at flush; no tenant scope means no access; bulk inserts are refused because they skip the row check. Outside the ORM nothing is filtered (see below). | `CrossTenantAccessError` / `TenantScopeRequiredError`, 500 |
 | Data crosses the network unencrypted | `PoolManager` requires encryption by default. Each resource kind says how it can tell: https for Elasticsearch, TLS parameters in a database URL, https or real AWS for SQS. A kind that cannot say is refused. File databases are exempt. | `InsecureTransportError`, 500 |
 | An access decision leaves no record | Every cell access, tenant access, denial and blocked attempt becomes an `AuditEvent` (time, action, outcome, actor, cell, tenant, method, route template) sent to a `CellAuditor`. The request waits for the record, and if the sink fails the request fails. The trail holds ids and the route template (`/patients/{id}`), never the concrete path, query string or body. | n/a (500 if the sink fails) |
+| Tenants' cache keys, files or object keys collide or can be forged | Tenant and cell ids must be safe identifiers (no `/`, `:`, `..`). `TenantCache`, `tenant_key` and `tenant_path` put the active tenant in every key and folder and refuse to run without one. Audit files are laid out `tenant_id=<id>/date=<day>/`. | `UnsafeIdentifierError`, `TenantScopeRequiredError` |
 | Credentials appear in logs or tracebacks | `ResourceSpec.url` and `.options` are excluded from `repr()`; error messages carry resource ids, never connection details | none |
 
 Every block is logged with the cells involved and the request path before the response
@@ -43,13 +44,15 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
   read the URL: it cannot tell that a driver verifies certificates, so configure
   certificate verification in the URL or driver. At rest (KMS, storage encryption) is
   yours.
-- **Secrets.** `ResourceSpec.url` holds the connection string, including the password.
-  Load it from a secrets manager and rotate it; the library has no secret resolution yet.
+- **Secrets.** Write `${secret:NAME}` in a resource and give the `PoolManager` a
+  `SecretResolver` (`AwsSecretsManagerResolver` or your own), so no password sits in a cell
+  definition or a log. Rotate in the store and recycle the pool: a running pool keeps the
+  credentials it was built with. Restrict who can read the secrets.
 - **Audit controls.** The library records who reached which cell and tenant through which
   route, and what was decided. It does not know which records a handler read. Record that
   in your own code. `LoggingAuditor` writes JSON lines to the `cells.audit` logger; for a
   real trail, implement `CellAuditor` over a durable, append-only store, restrict who can
-  alter it, and set a retention period. Background workflows are not audited yet.
+  alter it, and set a retention period. Choose the sink deliberately (`DatabaseAuditor`, `DynamoDbAuditor`, `JsonlFileAuditor` with `AuditArchiver` to S3, or several with `CompositeAuditor`) and give the application insert-only access to it.
 - **Identity and access management**, including what sits behind `request.state`: the
   claim `ClaimMatchesCell` reads must come from a verified token.
 - **Logging hygiene.** Do not log request bodies or query parameters that can hold patient
@@ -71,6 +74,7 @@ instance per process, so one worker per cell is the model, not a limitation to w
 | A worker is pointed at another cell's workflow state | `cell_dbos_config(app_name, cell)` takes the system database from the cell's own `dbos` resource |
 | A workflow runs for, or resumes under, the wrong cell | `CellWorkflows` workflows take the cell id first, refuse any id but the worker's cell (`CrossCellAccessError`), re-resolve the cell and run inside `cell_scope`, including when DBOS re-runs the workflow after a crash |
 | Work is queued into the wrong cell | `CellEnqueuer` uses the client for the cell in hand, and tags the workflow with a `cell_id` attribute |
+| A workflow runs with nothing recording it | `CellWorkflows` records every run and every refused cross-cell attempt (and a re-run after recovery), with the user passed to `CellEnqueuer.enqueue(actor=...)`; the workflow does not start if the record cannot be written |
 | The system database is reached unencrypted | the `dbos` kind goes through the same encryption requirement |
 
 What remains yours: pass identifiers into workflows, not records, because DBOS stores

@@ -17,6 +17,9 @@ es = [
 sqs = [
     "aioboto3>=15.5.0",
 ]
+aws = [
+    "aioboto3>=15.5.0",
+]
 dbos = [
     "dbos>=2",
 ]
@@ -26,6 +29,7 @@ dev = [
     "aioboto3>=15.5.0",
     "aiomysql>=0.3.2",
     "aiosqlite",
+    "asyncpg>=0.32.0",
     "cryptography>=50.0.2",
     "dbos>=2",
     "elasticsearch[async]>=9.5.1",

@@ -2,6 +2,8 @@ from collections.abc import Iterator
 from contextlib import contextmanager
 from contextvars import ContextVar
 
+from cells.tenancy.identifier import ensure_safe_identifier
+
 _active_tenant_id: ContextVar[str | None] = ContextVar("cells_active_tenant_id", default=None)
 
 
@@ -30,7 +32,11 @@ def active_tenant_id() -> str | None:
 
 @contextmanager
 def tenant_scope(tenant_id: str) -> Iterator[str]:
-    """Everything inside works for one tenant. Switching to a different tenant raises."""
+    """Everything inside works for one tenant. Switching to a different tenant raises.
+
+    The id must be a safe identifier, because it names cache keys, folders and object keys.
+    """
+    ensure_safe_identifier("tenant", tenant_id)
     active = active_tenant_id()
     if active is not None and active != tenant_id:
         raise CrossTenantAccessError(active, tenant_id)

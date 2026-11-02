@@ -31,6 +31,10 @@ queue.
   filtered to the active `tenant_scope` and a row for another tenant cannot be written.
 - **Encryption required:** a client for an unencrypted connection is refused unless you
   opt out for local development.
+- **Secrets by reference:** a resource names `${secret:NAME}` and a `SecretResolver` adapter
+  fills it when the client is built, so no password lives in a cell definition.
+- **Tenant-scoped keys and paths:** `TenantCache`, `tenant_key` and `tenant_path` put the
+  tenant in every cache key and folder, and refuse ids that could escape them.
 - **Audit events:** every cell access, tenant access, denial and blocked attempt is recorded
   through a pluggable `CellAuditor`; a request fails if its access cannot be recorded.
 - **Cell scope:** a context variable so workers and jobs use the same
@@ -183,6 +187,36 @@ supply `is_encrypted`, or it is refused.
 
 To add another service, build a `ResourceKind` and register it under its type.
 
+## Secrets
+
+Put `${secret:NAME}` in a resource's `url` or in a string in its `options`, and give the
+`PoolManager` a `SecretResolver`:
+
+```python
+ResourceSpec(
+    id="db-1",
+    type="db",
+    region="us",
+    options={...},
+    url="postgresql+asyncpg://app:${secret:prod/db#password}@db.example/app?ssl=require",
+)
+
+pools = PoolManager(
+    kinds, secrets=AwsSecretsManagerResolver(secrets_manager_client_factory("us-east-1", None))
+)
+```
+
+| Resolver | Reads from |
+|---|---|
+| `EnvSecretResolver` | environment variables |
+| `AwsSecretsManagerResolver` | AWS Secrets Manager; `name` is the whole secret, `name#key` one key of a JSON secret |
+
+The value is fetched when a client is built, used for the encryption check and the
+driver, and never stored on the spec or hashed. Pools are compared by the references, so a
+rotated secret does not look like a different resource. A spec that holds a reference and no
+resolver is refused. A running pool keeps the credentials it was built with: rotating a
+password means restarting or recycling the pool, which the library does not do yet.
+
 ## Audit events
 
 `install_cells` logs events as JSON lines on the `cells.audit` logger. To keep them somewhere
@@ -197,11 +231,44 @@ class QueueAuditor:
 install_audit(app, QueueAuditor(), actor=StateKey("user_id"))  # user from the verified token
 ```
 
+Where events go is an adapter. Pick one, or several with `CompositeAuditor`:
+
+| Auditor | Stores events in |
+|---|---|
+| `LoggingAuditor` (default) | the `cells.audit` logger, as JSON lines |
+| `JsonlFileAuditor(root, instance_id)` | `tenant_id=<id>/date=<day>/audit-<instance>.jsonl` files; `AuditArchiver` uploads finished days to an `ObjectStore` (`S3ObjectStore`, KMS-encrypted) and deletes the local copy after the upload succeeds |
+| `DynamoDbAuditor(client_factory, table)` | one item per event, partition key `tenant:<id>:audit`, write-once |
+| `DatabaseAuditor(pools, resource)` | an `audit_events` table in any database you bind as a `ResourceSpec`, separate from the cells' data |
+| `CompositeAuditor([...])` | all of the above; a failure in any one fails the request |
+
+The AWS adapters take a client factory (`aws_client_factory("dynamodb", region, None)`), so
+tests hand them a fake. Needs the `aws` extra. Workflows are audited too: `CellWorkflows`
+takes an auditor and records every run, with the user passed to
+`CellEnqueuer.enqueue(..., actor=...)`.
+
 An `AuditEvent` has the time, action (`cell_access`, `tenant_access`, `cell_forbidden`,
 `cross_cell_access` and so on), outcome (`allowed`, `denied`, `blocked`), actor, cell,
 tenant, method and route template. It holds ids and `/patients/{id}`, never the concrete
 path, query string or body. The request waits for `record`, and if it raises the request
 fails.
+
+## Tenant-scoped keys, files and caches
+
+Ids that end up in a key or a path are validated (letters, digits, `_`, `.`, `-`; no `/`, `:`
+or `..`), at `tenant_scope()` and on `Cell.id`, so one tenant's id cannot name another's
+folder or key.
+
+```python
+with tenant_scope("acme"):
+    tenant_key("profile")  # "tenant:acme:profile"
+    tenant_path("exports")  # tenant_id=acme/exports
+    cache = TenantCache(redis_backend)  # any CacheBackend: get, set, delete
+    await cache.set("profile", data, ttl_seconds=60)  # stored as tenant:acme:profile
+```
+
+`TenantCache` cannot be used outside a tenant scope. Implement `CacheBackend` over Redis or
+memcached in a few lines; `MemoryCacheBackend` is there for tests. See the project skill
+`.claude/skills/tenant-isolation` for the rules to follow in code.
 
 ## Background work with DBOS
 
@@ -242,15 +309,17 @@ database for tests; use PostgreSQL in production.
 | `cells/pools/` | `PoolManager`, `ResourceKind`, `Bulkheads`, and the db, es and sqs kinds |
 | `cells/context/` | `CellContext` and `cell_scope` |
 | `cells/web/` | key extractors, FastAPI dependencies, error handlers, `install_cells` |
+| `cells/audit/` | `AuditEvent`, `CellAuditor` and the file, S3, DynamoDB, database and composite auditors |
+| `cells/secrets/` | `SecretResolver` and the environment and AWS Secrets Manager adapters |
+| `cells/tenancy/`, `cells/cache/` | safe identifiers, tenant keys and paths, `TenantCache` |
 | `cells/workflows/` | DBOS: `CellWorkflows`, `CellEnqueuer`, `DBOS_KIND`, `cell_dbos_config` |
 | `cells/runtime.py` | `CellRuntime`, the composition root |
 
 ## Not included
 
 - A `CellStore`, `TenantDirectory` or `CellCatalog` for any particular database
-- Secret resolution: `ResourceSpec.url` currently holds the connection string
 - Audit of background workflows, and of which records a handler read
-- Idle pool eviction, or pool replacement when a resource's credentials change
+- Idle pool eviction, or pool replacement when a resource's credentials or secrets change
 - Per-cell concurrency limits for Elasticsearch and SQS; the bulkhead covers the
   database session
 
@@ -278,11 +347,11 @@ docker compose down
 They check cell isolation across databases, that cells sharing a resource stay
 within its pool size, that the bulkhead keeps a quiet cell fast while a
 neighbour saturates the pool (and starves it without one), probing for a tenant
-slug across real databases, shared Elasticsearch and SQS clients, and request
+slug across real databases, the tenant guard and per-cell DBOS state on PostgreSQL, audit rows in PostgreSQL, shared Elasticsearch and SQS clients, and request
 routing through FastAPI.
 
-The services listen on ports 3307, 9201 and 9325. Override the connections with
-`CELLS_TEST_MYSQL_HOST`, `CELLS_TEST_MYSQL_PORT`, `CELLS_TEST_MYSQL_PASSWORD`,
+The services listen on ports 3307 (MySQL), 5433 (PostgreSQL), 9201 and 9325. Override the connections with
+`CELLS_TEST_MYSQL_HOST`, `CELLS_TEST_MYSQL_PORT`, `CELLS_TEST_MYSQL_PASSWORD`, `CELLS_TEST_PG_HOST`, `CELLS_TEST_PG_PORT`, `CELLS_TEST_PG_PASSWORD`,
 `CELLS_TEST_ES_URL` and `CELLS_TEST_SQS_ENDPOINT`.
 
 ## License

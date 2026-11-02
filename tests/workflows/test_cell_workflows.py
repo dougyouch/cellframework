@@ -1,6 +1,7 @@
 import pytest
 from dbos import DBOS
 
+from cells.audit.audit_event import AuditAction, AuditOutcome
 from cells.context.active_cell import CrossCellAccessError, active_cell_id
 from cells.context.cell_scope import current_cell
 from cells.pools.bulkheads import Bulkheads
@@ -14,6 +15,14 @@ from cells.workflows.cell_workflows import CellWorkflows
 from cells.workflows.dbos_kind import DBOS_KIND
 from tests.builders import make_cell, make_resource
 from tests.fakes import FakeCellStore
+
+
+class RecordingAuditor:
+    def __init__(self):
+        self.events = []
+
+    async def record(self, event):
+        self.events.append(event)
 
 
 def _cell(tmp_path, cell_id: str):
@@ -40,8 +49,9 @@ async def worker(tmp_path):
         PoolManager({"db": DB_KIND, "dbos": DBOS_KIND}),
         Bulkheads(acquire_timeout_seconds=1),
     )
+    auditor = RecordingAuditor()
     DBOS(config=cell_dbos_config("test", cells["cell-1"]))
-    workflows = CellWorkflows(runtime, "cell-1")
+    workflows = CellWorkflows(runtime, "cell-1", auditor)
     seen: list[tuple] = []
 
     @workflows.workflow("record")
@@ -51,26 +61,26 @@ async def worker(tmp_path):
 
     DBOS.launch()
     await DBOS.register_queue_async("work")
-    yield runtime, seen, record
+    yield runtime, seen, record, auditor
     DBOS.destroy(destroy_registry=True)
     await runtime.close()
 
 
 async def test_a_queued_workflow_runs_inside_its_cells_scope(worker):
-    runtime, seen, _ = worker
+    runtime, seen, _, _ = worker
     context = await runtime.context_for("cell-1")
 
-    handle = await CellEnqueuer("work").enqueue(context, "record", "hello")
+    handle = await CellEnqueuer("work").enqueue(context, "record", "hello", actor=None)
 
     assert await handle.get_result() == "HELLO"
     assert seen == [("cell-1", "cell-1", "cell-1", "hello")]
 
 
 async def test_the_workflow_is_tagged_with_its_cell(worker):
-    runtime, _, _ = worker
+    runtime, _, _, _ = worker
     context = await runtime.context_for("cell-1")
 
-    handle = await CellEnqueuer("work").enqueue(context, "record", "tagged")
+    handle = await CellEnqueuer("work").enqueue(context, "record", "tagged", actor=None)
     await handle.get_result()
 
     client = await context.client("dbos")
@@ -79,7 +89,7 @@ async def test_the_workflow_is_tagged_with_its_cell(worker):
 
 
 async def test_a_workflow_for_another_cell_is_refused(worker):
-    runtime, seen, record = worker
+    runtime, seen, record, auditor = worker
 
     with pytest.raises(CrossCellAccessError) as error:
         await record("cell-2", "stolen")
@@ -107,3 +117,49 @@ async def test_an_unencrypted_postgres_system_database_is_refused(tmp_path):
 
     with pytest.raises(InsecureTransportError):
         await pools.client(plaintext)
+
+
+async def test_a_run_is_recorded_with_the_user_it_was_enqueued_for(worker):
+    runtime, _, _, auditor = worker
+    context = await runtime.context_for("cell-1")
+
+    handle = await CellEnqueuer("work").enqueue(context, "record", "hi", actor="user-7")
+    await handle.get_result()
+
+    [event] = auditor.events
+    assert (event.action, event.outcome, event.actor, event.cell_id) == (
+        AuditAction.WORKFLOW_RUN,
+        AuditOutcome.ALLOWED,
+        "user-7",
+        "cell-1",
+    )
+    assert (event.method, event.route) == ("WORKFLOW", "record")
+
+
+async def test_a_refused_cross_cell_run_is_recorded_as_blocked(worker):
+    _, _, record, auditor = worker
+
+    with pytest.raises(CrossCellAccessError):
+        await record("cell-2", "stolen")
+
+    [event] = auditor.events
+    assert (event.action, event.outcome, event.cell_id, event.detail) == (
+        AuditAction.CROSS_CELL_ACCESS,
+        AuditOutcome.BLOCKED,
+        "cell-2",
+        "scoped_to=cell-1",
+    )
+
+
+async def test_a_workflow_does_not_start_when_its_run_cannot_be_recorded(worker):
+    _, seen, record, auditor = worker
+
+    async def failing(event):
+        raise ConnectionError("audit sink is down")
+
+    auditor.record = failing
+
+    with pytest.raises(ConnectionError):
+        await record("cell-1", "hello")
+
+    assert seen == []

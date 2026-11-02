@@ -1,0 +1,4 @@
+CREATE DATABASE cells_pg;
+CREATE DATABASE dbos_cell_a;
+CREATE DATABASE dbos_cell_b;
+CREATE DATABASE audit_pg;

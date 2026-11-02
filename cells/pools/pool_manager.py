@@ -5,6 +5,9 @@ from typing import Any
 
 from cells.model.resource_spec import ResourceSpec
 from cells.pools.resource_kind import ResourceKind
+from cells.secrets.secret_resolver import SecretResolver
+from cells.secrets.spec_secrets import SpecSecrets
+from cells.secrets.unconfigured_secrets import UnconfiguredSecrets
 
 logger = logging.getLogger(__name__)
 
@@ -39,11 +42,21 @@ class PoolManager:
 
     `require_encryption` is on unless a caller turns it off, so plaintext connections to
     anything but a local development service are a deliberate choice.
+    `secrets` fills `${secret:REFERENCE}` tokens when a client is built. Pools are compared by
+    the references, so a secret's value is never hashed or kept on a spec. Without a resolver,
+    a spec that holds a reference is refused.
     """
 
-    def __init__(self, kinds: Mapping[str, ResourceKind], *, require_encryption: bool = True):
+    def __init__(
+        self,
+        kinds: Mapping[str, ResourceKind],
+        *,
+        require_encryption: bool = True,
+        secrets: SecretResolver | None = None,
+    ):
         self._kinds = kinds
         self._require_encryption = require_encryption
+        self._secrets = SpecSecrets(secrets or UnconfiguredSecrets())
         self._clients: dict[PoolId, tuple[ResourceKind, Any, str]] = {}
         self._creation_locks: dict[PoolId, asyncio.Lock] = {}
 
@@ -73,8 +86,9 @@ class PoolManager:
         lock = self._creation_locks.setdefault(pool_id, asyncio.Lock())
         async with lock:
             if pool_id not in self._clients:
-                self._ensure_transport(kind, spec)
-                self._clients[pool_id] = (kind, await kind.create(spec), identity)
+                resolved = await self._secrets.resolved(spec)
+                self._ensure_transport(kind, resolved)
+                self._clients[pool_id] = (kind, await kind.create(resolved), identity)
 
     def _ensure_transport(self, kind: ResourceKind, spec: ResourceSpec) -> None:
         if self._require_encryption and not kind.is_encrypted(spec):

@@ -22,6 +22,9 @@ HOST = os.environ.get("CELLS_TEST_MYSQL_HOST", "127.0.0.1")
 PORT = os.environ.get("CELLS_TEST_MYSQL_PORT", "3307")
 PASSWORD = os.environ.get("CELLS_TEST_MYSQL_PASSWORD", "cells_test")
 DATABASES = ("cells_a", "cells_b", "cells_shared")
+PG_HOST = os.environ.get("CELLS_TEST_PG_HOST", "127.0.0.1")
+PG_PORT = os.environ.get("CELLS_TEST_PG_PORT", "5433")
+PG_PASSWORD = os.environ.get("CELLS_TEST_PG_PASSWORD", "cells_test")
 ES_URL = os.environ.get("CELLS_TEST_ES_URL", "http://127.0.0.1:9201")
 SQS_ENDPOINT = os.environ.get("CELLS_TEST_SQS_ENDPOINT", "http://127.0.0.1:9325")
 REGION = "us-east-1"
@@ -33,6 +36,27 @@ os.environ.setdefault("AWS_SECRET_ACCESS_KEY", "test")
 
 def mysql_url(database: str) -> str:
     return f"mysql+aiomysql://root:{PASSWORD}@{HOST}:{PORT}/{database}"
+
+
+def postgres_url(database: str, driver: str = "postgresql+asyncpg") -> str:
+    return f"{driver}://postgres:{PG_PASSWORD}@{PG_HOST}:{PG_PORT}/{database}"
+
+
+def postgres_resource(resource_id: str, database: str, pool_size: int = 2) -> ResourceSpec:
+    return make_resource(
+        id=resource_id,
+        url=postgres_url(database),
+        options={"pool_size": pool_size, "max_overflow": 0, "pool_timeout": 5},
+    )
+
+
+def dbos_resource(resource_id: str, database: str) -> ResourceSpec:
+    return make_resource(
+        id=resource_id,
+        type="dbos",
+        url=postgres_url(database, driver="postgresql"),
+        options={"pool_size": 3},
+    )
 
 
 def mysql_resource(resource_id: str, database: str, pool_size: int) -> ResourceSpec:
@@ -92,6 +116,25 @@ def _wait_for_http(name: str, url: str, is_ready: Callable[[httpx.Response], boo
         time.sleep(1)
 
 
+def _wait_for_postgres() -> None:
+    async def ping() -> None:
+        engine = create_async_engine(postgres_url("postgres"), poolclass=NullPool)
+        try:
+            async with engine.connect() as conn:
+                await conn.execute(text("SELECT 1"))
+        finally:
+            await engine.dispose()
+
+    try:
+        asyncio.run(ping())
+    except Exception as exc:
+        pytest.fail(
+            f"Postgres not reachable at {PG_HOST}:{PG_PORT}; run `docker compose up -d --wait` "
+            f"({exc!r})",
+            pytrace=False,
+        )
+
+
 @pytest.fixture(scope="session", autouse=True)
 def services_available() -> None:
     try:
@@ -101,6 +144,7 @@ def services_available() -> None:
             f"MySQL not reachable at {HOST}:{PORT}; run `docker compose up -d --wait` ({exc!r})",
             pytrace=False,
         )
+    _wait_for_postgres()
     _wait_for_http("Elasticsearch", ES_URL, lambda response: response.status_code == 200)
     _wait_for_http("ElasticMQ", SQS_ENDPOINT, lambda response: response.status_code < 500)
 

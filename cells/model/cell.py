@@ -1,6 +1,7 @@
-from pydantic import BaseModel, ConfigDict, model_validator
+from pydantic import BaseModel, ConfigDict, field_validator, model_validator
 
 from cells.model.resource_spec import ResourceSpec
+from cells.tenancy.identifier import ensure_safe_identifier
 
 
 class Cell(BaseModel):
@@ -10,6 +11,11 @@ class Cell(BaseModel):
     region: str
     db_concurrency: int
     resources: dict[str, ResourceSpec]  # keyed by resource type
+
+    @field_validator("id")
+    @classmethod
+    def _id_is_safe_in_keys_and_paths(cls, value: str) -> str:
+        return ensure_safe_identifier("cell", value)
 
     @model_validator(mode="after")
     def _resources_stay_in_cell_region(self) -> "Cell":

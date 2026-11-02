@@ -1,15 +1,12 @@
 from collections.abc import Callable
-from datetime import UTC, datetime
+from datetime import datetime
 
 from fastapi import Request
 
 from cells.audit.audit_event import AuditAction, AuditEvent, AuditOutcome
 from cells.audit.cell_auditor import CellAuditor
+from cells.audit.clock import utc_now
 from cells.web.key_extractor import CellKeyExtractor
-
-
-def _now() -> datetime:
-    return datetime.now(UTC)
 
 
 class RequestAuditor:
@@ -19,7 +16,7 @@ class RequestAuditor:
         self,
         auditor: CellAuditor,
         actor: CellKeyExtractor,
-        clock: Callable[[], datetime] = _now,
+        clock: Callable[[], datetime] = utc_now,
     ):
         self._auditor = auditor
         self._actor = actor
