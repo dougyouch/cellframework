@@ -5,6 +5,8 @@ from typing import Any
 
 from sqlalchemy.ext.asyncio import AsyncSession
 
+from cells.context.active_cell import ensure_cell_matches
+from cells.context.cell_bound_session import CellBoundSession
 from cells.model.cell import Cell
 from cells.pools.bulkheads import Bulkheads
 from cells.pools.pool_manager import PoolManager
@@ -30,16 +32,23 @@ class CellContext:
 
     @asynccontextmanager
     async def db_session(self) -> AsyncIterator[AsyncSession]:
+        ensure_cell_matches(self.cell.id)
         if _holding_session.get():
             raise NestedSessionError(self.cell.id)
         async with self._bulkheads.slot(self.cell.id, self.cell.db_concurrency):
             token = _holding_session.set(True)
             try:
-                engine = await self._pools.client(self.cell.resource("db"))
-                async with AsyncSession(engine, expire_on_commit=False) as session:
+                async with await self._open_session() as session:
                     yield session
             finally:
                 _holding_session.reset(token)
 
     async def client(self, resource_type: str) -> Any:
+        ensure_cell_matches(self.cell.id)
         return await self._pools.client(self.cell.resource(resource_type))
+
+    async def _open_session(self) -> AsyncSession:
+        engine = await self._pools.client(self.cell.resource("db"))
+        session = AsyncSession(engine, expire_on_commit=False, sync_session_class=CellBoundSession)
+        session.sync_session.info["cell_id"] = self.cell.id
+        return session

@@ -29,6 +29,14 @@ def _by_region_and_endpoint(spec: ResourceSpec) -> str:
     return f"{spec.region}|{spec.options['endpoint_url']}"
 
 
+def _connection_identity(spec: ResourceSpec) -> str:
+    """The queue URL differs per tenant and is not part of how the client connects."""
+    return f"{_by_region_and_endpoint(spec)}|{spec.options['max_pool_connections']}"
+
+
 SQS_KIND = ResourceKind(
-    create=_create_client, close=_close_client, pool_key=_by_region_and_endpoint
+    create=_create_client,
+    close=_close_client,
+    pool_key=_by_region_and_endpoint,
+    identity=_connection_identity,
 )

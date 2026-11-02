@@ -23,6 +23,10 @@ queue.
 - **Nested-session guard:** opening a second `db_session()` while one is held
   raises `NestedSessionError`. This is the pattern that deadlocks a shared pool.
 - **Region guard:** a `Cell` cannot be bound to a resource in a different region.
+- **Cross-tenant guards:** code scoped to one cell cannot open another cell's session or
+  client, switch cells mid-request, or reuse another cell's session; a pool is never shared
+  by resources that disagree on where it connects; and the authenticated caller must belong
+  to the cell. See [docs/isolation.md](docs/isolation.md).
 - **Cell scope:** a context variable so workers and jobs use the same
   `current_cell()` as web requests.
 
@@ -42,6 +46,7 @@ from cells import (
 )
 from cells.pools.es_kind import ES_KIND
 from cells.pools.sqs_kind import SQS_KIND
+from cells.web.claim_matches_cell import ClaimMatchesCell
 from cells.web.dependencies import get_cell_context
 from cells.web.install import install_cells
 from cells.web.state_key import StateKey
@@ -52,7 +57,7 @@ runtime = CellRuntime(
     PoolManager({"db": DB_KIND, "es": ES_KIND, "sqs": SQS_KIND}),
     Bulkheads(acquire_timeout_seconds=1.0),
 )
-install_cells(app, runtime, StateKey("cell_id"))
+install_cells(app, runtime, StateKey("cell_id"), ClaimMatchesCell("cell_id"))
 
 
 @app.get("/widgets")
@@ -63,7 +68,9 @@ async def widgets(ctx: CellContext = Depends(get_cell_context)):
     queue = await ctx.client("sqs")
 ```
 
-Requests that yield no key get a 401, an unknown key a 404.
+Requests that yield no key get a 401, an unknown key a 404, and a caller whose token
+does not belong to the resolved cell a 403. `install_cells` has no default authorizer:
+you must say how callers are tied to cells. See [docs/isolation.md](docs/isolation.md).
 
 ## Choosing how a cell is selected
 
@@ -92,9 +99,7 @@ For the slug-in-each-DB pattern:
 ```python
 async def slug_exists(ctx: CellContext, slug: str) -> bool:
     async with ctx.db_session() as session:
-        result = await session.execute(
-            text("SELECT 1 FROM tenants WHERE slug = :s"), {"s": slug}
-        )
+        result = await session.execute(text("SELECT 1 FROM tenants WHERE slug = :s"), {"s": slug})
         return result.first() is not None
 
 
@@ -103,7 +108,12 @@ resolver = CachedResolver(
     ttl_seconds=300,
     max_keys=10_000,
 )
-install_cells(app, CellRuntime(resolver, pools, bulkheads), SubdomainKey("example.com"))
+install_cells(
+    app,
+    CellRuntime(resolver, pools, bulkheads),
+    SubdomainKey("example.com"),
+    ClaimMatchesCell("token_cell"),  # the verified token must name the cell the slug resolved to
+)
 ```
 
 `ProbingResolver` probes every cell concurrently, so always cache it. A slug found

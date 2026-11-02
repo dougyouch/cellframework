@@ -10,6 +10,7 @@ from cells.pools.pool_manager import PoolManager
 from cells.resolvers.cached_resolver import CachedResolver
 from cells.resolvers.store_resolver import StoreResolver
 from cells.runtime import CellRuntime
+from cells.web.claim_matches_cell import ClaimMatchesCell
 from cells.web.dependencies import get_cell_context
 from cells.web.install import install_cells
 from cells.web.state_key import StateKey
@@ -38,7 +39,7 @@ async def client():
         PoolManager({"db": DB_KIND}),
         Bulkheads(acquire_timeout_seconds=5),
     )
-    install_cells(app, runtime, StateKey("cell_id"))
+    install_cells(app, runtime, StateKey("cell_id"), ClaimMatchesCell("cell_id"))
 
     @app.middleware("http")
     async def fake_auth(request: Request, call_next):

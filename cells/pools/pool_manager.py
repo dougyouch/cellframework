@@ -11,23 +11,39 @@ logger = logging.getLogger(__name__)
 PoolId = tuple[str, str]
 
 
+class PoolIdentityConflictError(Exception):
+    """Two resources claimed one pool but disagree on where it connects. Never share it."""
+
+    def __init__(self, resource_id: str, pool_id: PoolId):
+        super().__init__(
+            f"resource {resource_id!r} maps to {pool_id[0]} pool {pool_id[1]!r}, "
+            "which was built from different connection details"
+        )
+        self.resource_id = resource_id
+        self.pool_id = pool_id
+
+
 class PoolManager:
     """Lazy client/pool per resource, shared by every cell bound to that resource."""
 
     def __init__(self, kinds: Mapping[str, ResourceKind]):
         self._kinds = kinds
-        self._clients: dict[PoolId, tuple[ResourceKind, Any]] = {}
+        self._clients: dict[PoolId, tuple[ResourceKind, Any, str]] = {}
         self._creation_locks: dict[PoolId, asyncio.Lock] = {}
 
     async def client(self, spec: ResourceSpec) -> Any:
         kind = self._kinds[spec.type]
         pool_id = (spec.type, kind.pool_key(spec))
+        identity = kind.identity(spec)
         if pool_id not in self._clients:
-            await self._create(pool_id, kind, spec)
-        return self._clients[pool_id][1]
+            await self._create(pool_id, kind, spec, identity)
+        _, client, built_from = self._clients[pool_id]
+        if built_from != identity:
+            raise PoolIdentityConflictError(spec.id, pool_id)
+        return client
 
     async def close(self) -> None:
-        for pool_id, (kind, client) in self._clients.items():
+        for pool_id, (kind, client, _) in self._clients.items():
             try:
                 await kind.close(client)
             except Exception:
@@ -35,8 +51,10 @@ class PoolManager:
         self._clients.clear()
         self._creation_locks.clear()
 
-    async def _create(self, pool_id: PoolId, kind: ResourceKind, spec: ResourceSpec) -> None:
+    async def _create(
+        self, pool_id: PoolId, kind: ResourceKind, spec: ResourceSpec, identity: str
+    ) -> None:
         lock = self._creation_locks.setdefault(pool_id, asyncio.Lock())
         async with lock:
             if pool_id not in self._clients:
-                self._clients[pool_id] = (kind, await kind.create(spec))
+                self._clients[pool_id] = (kind, await kind.create(spec), identity)

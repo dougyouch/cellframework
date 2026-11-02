@@ -23,9 +23,11 @@ def get_cell_key(request: Request) -> str:
 
 
 async def get_cell_context(
+    request: Request,
     key: str = Depends(get_cell_key),
     runtime: CellRuntime = Depends(get_runtime),
 ) -> AsyncIterator[CellContext]:
     context = await runtime.context_for(key)
+    request.app.state.cell_authorizer(request, context.cell)
     with cell_scope(context):
         yield context

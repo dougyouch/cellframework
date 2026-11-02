@@ -1,4 +1,6 @@
-from cells.pools.pool_manager import PoolManager
+import pytest
+
+from cells.pools.pool_manager import PoolIdentityConflictError, PoolManager
 from cells.pools.sqs_kind import SQS_KIND
 from tests.builders import make_resource
 
@@ -20,6 +22,18 @@ async def test_queues_in_one_region_share_a_client():
     second = await pools.client(_queue("tenant-b"))
 
     assert first is second
+    await pools.close()
+
+
+async def test_a_different_pool_size_for_the_same_endpoint_is_refused():
+    pools = PoolManager({"sqs": SQS_KIND})
+    await pools.client(_queue("tenant-a"))
+    other = _queue("tenant-b").model_copy(
+        update={"options": {"endpoint_url": None, "max_pool_connections": 50}}
+    )
+
+    with pytest.raises(PoolIdentityConflictError):
+        await pools.client(other)
     await pools.close()
 
 

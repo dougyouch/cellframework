@@ -1,10 +1,11 @@
+from cells.context.active_cell import CrossCellAccessError
 from cells.context.cell_context import CellContext, NestedSessionError
 from cells.context.cell_scope import NoCellScopeError, cell_scope, current_cell
 from cells.model.cell import Cell
 from cells.model.resource_spec import ResourceSpec
 from cells.pools.bulkheads import Bulkheads, BulkheadTimeoutError
 from cells.pools.db_kind import DB_KIND
-from cells.pools.pool_manager import PoolManager
+from cells.pools.pool_manager import PoolIdentityConflictError, PoolManager
 from cells.pools.resource_kind import ResourceKind
 from cells.resolvers.cached_resolver import CachedResolver
 from cells.resolvers.cell_catalog import CellCatalog
@@ -31,10 +32,12 @@ __all__ = [
     "CellResolver",
     "CellRuntime",
     "CellStore",
+    "CrossCellAccessError",
     "DB_KIND",
     "DirectoryResolver",
     "NestedSessionError",
     "NoCellScopeError",
+    "PoolIdentityConflictError",
     "PoolManager",
     "ProbingResolver",
     "ResourceKind",

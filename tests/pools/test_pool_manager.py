@@ -5,7 +5,7 @@ from typing import Any
 import pytest
 
 from cells.model.resource_spec import ResourceSpec
-from cells.pools.pool_manager import PoolManager
+from cells.pools.pool_manager import PoolIdentityConflictError, PoolManager
 from cells.pools.resource_kind import ResourceKind
 from tests.builders import make_resource
 
@@ -75,6 +75,45 @@ async def test_concurrent_first_use_creates_one_client():
 
     assert recorder.created == ["db-1"]
     assert len({id(client) for client in clients}) == 1
+
+
+async def test_same_id_with_different_connection_details_is_refused():
+    pools = PoolManager({"db": RecordingKind().kind()})
+    await pools.client(make_resource(id="db-1", url="mysql://tenant-a/phi"))
+
+    with pytest.raises(PoolIdentityConflictError) as raised:
+        await pools.client(make_resource(id="db-1", url="mysql://tenant-b/phi"))
+
+    assert raised.value.resource_id == "db-1"
+
+
+async def test_the_conflict_error_does_not_reveal_connection_details():
+    pools = PoolManager({"db": RecordingKind().kind()})
+    await pools.client(make_resource(id="db-1", url="mysql://root:hunter2@a/phi"))
+
+    with pytest.raises(PoolIdentityConflictError) as raised:
+        await pools.client(make_resource(id="db-1", url="mysql://root:hunter2@b/phi"))
+
+    assert "hunter2" not in str(raised.value)
+
+
+async def test_same_id_with_different_options_is_refused():
+    pools = PoolManager({"db": RecordingKind().kind()})
+    await pools.client(make_resource(options={"pool_size": 2}))
+
+    with pytest.raises(PoolIdentityConflictError):
+        await pools.client(make_resource(options={"pool_size": 50}))
+
+
+async def test_a_kind_can_define_what_counts_as_the_same_connection():
+    recorder = RecordingKind()
+    kind = recorder.kind(pool_key=lambda spec: spec.region, identity=lambda spec: spec.region)
+    pools = PoolManager({"db": kind})
+
+    first = await pools.client(make_resource(id="queue-1", url="u1", region="us"))
+    second = await pools.client(make_resource(id="queue-2", url="u2", region="us"))
+
+    assert first is second
 
 
 async def test_failed_creation_is_not_cached():
