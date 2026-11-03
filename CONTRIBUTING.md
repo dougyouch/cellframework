@@ -35,3 +35,5 @@ docker compose down
 - Isolation is the point of this library. A change that touches cell or tenant handling needs a
   test where one cell or tenant tries to reach another and is refused. See `docs/isolation.md`.
 - Commit messages follow Conventional Commits: `<type>(<scope>): <summary>`.
+- Documentation is part of the change. When behavior, a public name or the layout changes,
+  update `README.md`, `docs/architecture.md` and `docs/isolation.md` in the same commit.

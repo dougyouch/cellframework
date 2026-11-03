@@ -302,6 +302,9 @@ database for tests; use PostgreSQL in production.
 
 ## Layout
 
+For how the pieces fit together, with diagrams of the request path, pools, isolation layers,
+audit and background work, see [docs/architecture.md](docs/architecture.md).
+
 | Path | Role |
 |---|---|
 | `cells/model/` | `Cell` and `ResourceSpec` |
