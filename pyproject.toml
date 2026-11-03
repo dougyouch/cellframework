@@ -2,6 +2,20 @@
 name = "cells"
 version = "0.1.0"
 description = "Cell-based multi-tenant routing core: one control plane, per-cell resource bindings, shared pools."
+readme = "README.md"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Doug Youch", email = "dougyouch@gmail.com" }]
+keywords = ["multi-tenant", "cell-based", "fastapi", "sqlalchemy", "hipaa", "tenant-isolation"]
+classifiers = [
+    "Development Status :: 3 - Alpha",
+    "Framework :: FastAPI",
+    "Intended Audience :: Developers",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Programming Language :: Python :: 3.14",
+    "Topic :: Software Development :: Libraries",
+]
 requires-python = ">=3.12"
 dependencies = [
     "cachetools",
@@ -9,6 +23,10 @@ dependencies = [
     "pydantic>=2",
     "sqlalchemy[asyncio]>=2",
 ]
+
+[project.urls]
+Homepage = "https://github.com/dougyouch/cellframework"
+Issues = "https://github.com/dougyouch/cellframework/issues"
 
 [project.optional-dependencies]
 es = [

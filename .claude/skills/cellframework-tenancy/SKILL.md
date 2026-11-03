@@ -1,9 +1,12 @@
 ---
-name: tenant-isolation
+name: cellframework-tenancy
 description: Rules for writing code in a multi-tenant, HIPAA-sensitive system so every resource clearly names its tenant. Use when adding tables, queries, cache keys, files, object keys, queue messages, search indexes, background jobs, logs or tests in a project that uses cellframework or any cell/tenant-based design.
 ---
 
-# Tenant isolation
+# Tenant isolation with cellframework
+
+This skill covers cellframework's own API. The language-independent rules (keys, paths, tables,
+queues, logs) live in a general `tenant-isolation` skill if you have one installed.
 
 The goal is that nothing in the system is ever ambiguous about whose data it holds. Every
 table, key, file, message, index and log line says which tenant it belongs to, and every read

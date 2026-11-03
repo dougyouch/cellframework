@@ -268,7 +268,7 @@ with tenant_scope("acme"):
 
 `TenantCache` cannot be used outside a tenant scope. Implement `CacheBackend` over Redis or
 memcached in a few lines; `MemoryCacheBackend` is there for tests. See the project skill
-`.claude/skills/tenant-isolation` for the rules to follow in code.
+`.claude/skills/cellframework-tenancy` for the rules to follow in code.
 
 ## Background work with DBOS
 
