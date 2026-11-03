@@ -237,8 +237,9 @@ as a role that is neither a superuser nor the table owner, and only on PostgreSQ
 Three limits to keep in mind. Without row-level security, and on MySQL, the tenant guard
 covers the SQLAlchemy ORM only: raw SQL and Core statements on unmapped tables are not
 filtered. Elasticsearch is covered only through `TenantSearch` and a filtered alias per tenant
-(`cells/search/`): the cluster applies the filter to searches, and `TenantSearch` adds what an
-alias does not (document stamping, tenant-prefixed ids, a check on reads by id). The raw client
+(`cells/search/`): the cluster applies the filter to searches, counts and deletes by query, and
+`TenantSearch` adds what an alias does not (document stamping, tenant-prefixed ids, a check on
+reads by id, partial-only updates, whole-batch checks on bulk loads). The raw client
 is unfiltered. And
 `CellContext.client(...)` for non-database resources checks the cell but not the tenant. These
 are called out in [isolation.md](isolation.md), with what to do about them.

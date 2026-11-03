@@ -176,7 +176,13 @@ audited. Application roles never have DDL rights.
   alias filters searches only, which is why `TenantSearch` also stamps documents, prefixes ids
   with the tenant and requires the alias on writes. Write every document through it: with
   `routing=True` (one shard per tenant, kept apart from the others' searches) a document
-  indexed outside the alias is not found. Tenant ids must be lowercase to name an alias. Use a
+  indexed outside the alias is not found. `TenantSearch` also has `update_document` (partial
+  documents only), `bulk_index` (checked whole, and raises `BulkItemsFailedError` because
+  Elasticsearch answers 200 when items fail; chunk large loads yourself), `delete_by_query`
+  and `scan`, which pages through every hit with a scroll it manages and clears. Use `scan`
+  for exports and jobs and `search` with `search_after` for pages a user asks for. Build
+  queries in your code: an alias filter does not stop a client-supplied `terms` lookup or
+  `more_like_this` from reading another index. Tenant ids must be lowercase to name an alias. Use a
   tenant-restricted Elasticsearch role as well where your license allows. Keep the raw client
   on admin paths.
 - **Logs, metrics and traces:** include `cell_id` and `tenant_id` as fields and never the
@@ -241,8 +247,9 @@ audited. Application roles never have DDL rights.
 
 These are tracked so you can plan around them:
 
-- There are no per-cell limits for Elasticsearch or SQS clients, and `TenantSearch` has no bulk,
-  update or scroll helpers yet.
+- There are no per-cell limits for Elasticsearch or SQS clients. `TenantSearch` has no
+  update-by-query (a script could rewrite the tenant field), no multi-search, and no
+  point-in-time helper.
 - Idle pools are not evicted.
 - No Redis or memcached `CacheBackend` ships; the protocol is three methods.
 - MySQL has no database-level tenant enforcement.

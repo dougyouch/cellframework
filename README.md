@@ -204,12 +204,21 @@ await ensure_tenant_alias(es, "visits", "acme", routing=True)
 visits = TenantSearch(await ctx.client("es"), "visits")
 await visits.index_document({"note": "follow-up"}, doc_id="1")  # stamped, id "tenant:acme:1"
 hits = await visits.search(query={"match": {"note": "follow-up"}})
+
+await visits.update_document("1", {"note": "done"})  # partial document, never a script
+await visits.bulk_index([("2", {"note": "a"}), ("3", {"note": "b"})])  # raises if items fail
+async for hit in visits.scan(size=500):  # every hit, for exports and jobs
+    ...
+await visits.delete_by_query(query={"match_all": {}})  # only this tenant's documents
 ```
 
 A filtered alias filters searches only, so `TenantSearch` also stamps each document with its
 tenant, prefixes document ids with it, refuses to create a stray index for a tenant without an
-alias, and checks a document read by id. The raw client from `ctx.client("es")` is unfiltered:
-keep it on admin paths. Tenant ids must be lowercase to name an alias.
+alias, and checks a document read by id. Updates take a partial document and there is no
+update-by-query, so nothing can rewrite the tenant field. Build queries in your code: a query
+from a client could use a `terms` lookup or `more_like_this` to read documents in another index,
+which no alias filter stops. The raw client from `ctx.client("es")` is unfiltered: keep it on
+admin paths. Tenant ids must be lowercase to name an alias.
 
 ## Resources
 

@@ -25,6 +25,7 @@ from cells.rls.policy_statements import row_level_security_statements
 from cells.rls.tenant_owned_tables import tenant_owned_tables
 from cells.rls.tenant_setting import DEFAULT_TENANT_SETTING
 from cells.runtime import CellRuntime
+from cells.search.bulk_items_failed_error import BulkItemsFailedError
 from cells.search.drop_tenant_alias import drop_tenant_alias
 from cells.search.ensure_tenant_alias import ensure_tenant_alias
 from cells.search.tenant_field_mapping import tenant_field_mapping
@@ -34,6 +35,7 @@ from cells.search.tenant_search import TenantSearch
 # core does not require the optional elasticsearch and aioboto3 packages.
 __all__ = [
     "AmbiguousCellError",
+    "BulkItemsFailedError",
     "BulkheadTimeoutError",
     "Bulkheads",
     "CachedResolver",

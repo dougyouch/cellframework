@@ -8,6 +8,7 @@ from cells.context.active_tenant import (
     TenantScopeRequiredError,
     tenant_scope,
 )
+from cells.search.bulk_items_failed_error import BulkItemsFailedError
 from cells.search.ensure_tenant_alias import ensure_tenant_alias
 from cells.search.tenant_field_mapping import tenant_field_mapping
 from cells.search.tenant_search import TenantSearch
@@ -110,3 +111,92 @@ async def test_a_foreign_document_planted_under_the_tenants_id_is_refused_on_rea
 async def test_no_tenant_scope_means_no_request(visits):
     with pytest.raises(TenantScopeRequiredError):
         await visits.search(query={"match_all": {}})
+
+
+async def test_an_update_changes_only_the_tenants_own_document(visits):
+    with tenant_scope("acme"):
+        await visits.update_document("1", {"note": "acme revisit"}, refresh=True)
+        assert (await visits.get_document("1"))["_source"]["note"] == "acme revisit"
+
+    with tenant_scope("globex-co"):
+        assert (await visits.get_document("1"))["_source"]["note"] == "globex-co visit"
+
+
+async def test_an_update_of_a_missing_document_fails_and_an_upsert_creates_a_stamped_one(visits):
+    with tenant_scope("acme"):
+        with pytest.raises(ApiError):
+            await visits.update_document("7", {"note": "ghost"})
+        await visits.update_document("7", {"note": "created"}, doc_as_upsert=True, refresh=True)
+        found = await visits.get_document("7")
+
+    assert found["_source"] == {"note": "created", "tenant_id": "acme"}
+
+
+async def test_a_bulk_load_lands_only_in_the_tenants_alias(visits):
+    with tenant_scope("acme"):
+        await visits.bulk_index(
+            [(f"b{n}", {"note": f"bulk {n}"}) for n in range(3)] + [(None, {"note": "auto"})],
+            refresh=True,
+        )
+        assert (await visits.count())["count"] == 5
+
+    with tenant_scope("globex-co"):
+        assert (await visits.count())["count"] == 1
+
+
+async def test_a_bulk_request_with_one_foreign_document_indexes_nothing(visits):
+    with tenant_scope("acme"):
+        with pytest.raises(CrossTenantAccessError):
+            await visits.bulk_index(
+                [("b1", {"note": "ok"}), ("b2", {"tenant_id": "globex-co", "note": "forged"})]
+            )
+        await visits._client.indices.refresh(index=INDEX)
+        assert (await visits.count())["count"] == 1
+
+
+async def test_a_bulk_item_elasticsearch_rejects_is_raised(visits):
+    with tenant_scope("acme"):
+        with pytest.raises(BulkItemsFailedError) as raised:
+            await visits.bulk_index([("ok", {"note": "fine"}), ("bad", {"note": {"a": "b"}})])
+
+    assert len(raised.value.failures) == 1
+    assert raised.value.failures[0]["index"]["_id"] == "tenant:acme:bad"
+
+
+async def test_bulk_for_a_tenant_without_an_alias_fails_and_creates_no_index(admin):
+    visits = TenantSearch(admin, INDEX)
+
+    with tenant_scope("initech"):
+        with pytest.raises(BulkItemsFailedError):  # a bulk call answers 200 with item errors
+            await visits.bulk_index([("1", {"note": "stray"})])
+
+    assert not await admin.indices.exists(index=f"{INDEX}.initech")
+
+
+async def test_scan_returns_every_one_of_the_tenants_documents_and_none_of_another(visits):
+    with tenant_scope("acme"):
+        await visits.bulk_index([(f"n{n}", {"note": f"note {n}"}) for n in range(25)], refresh=True)
+        scanned = [hit async for hit in visits.scan(size=10)]
+
+    assert len(scanned) == 26  # the 25 plus the one from the fixture
+    assert {hit["_source"]["tenant_id"] for hit in scanned} == {"acme"}
+
+
+async def test_scan_leaves_no_scroll_open(admin, visits):
+    with tenant_scope("acme"):
+        [hit async for hit in visits.scan(size=1)]
+
+    stats = await admin.nodes.stats(metric="indices", index_metric="search")
+    open_scrolls = sum(
+        node["indices"]["search"]["scroll_current"] for node in stats["nodes"].values()
+    )
+    assert open_scrolls == 0
+
+
+async def test_delete_by_query_removes_only_the_tenants_documents(visits):
+    with tenant_scope("acme"):
+        await visits.delete_by_query(query={"match_all": {}}, refresh=True)
+        assert (await visits.count())["count"] == 0
+
+    with tenant_scope("globex-co"):
+        assert await _notes(visits) == ["globex-co visit"]

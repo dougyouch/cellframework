@@ -1,7 +1,8 @@
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Iterable, Mapping
 from typing import Any
 
 from cells.context.active_tenant import CrossTenantAccessError, require_tenant
+from cells.search.bulk_items_failed_error import BulkItemsFailedError
 from cells.search.tenant_alias_name import tenant_alias_name
 from cells.search.tenant_field_mapping import TENANT_FIELD
 from cells.tenancy.namespaced import namespaced_key
@@ -16,6 +17,11 @@ class TenantSearch:
     that include it (`tenant:<id>:<doc id>`, so two tenants' id `1` never collide), writes
     require an existing alias instead of creating a stray index, and a document read by id is
     checked against the tenant. Ids in search hits keep the prefix.
+
+    Updates take a partial document and never a script, so nothing can rewrite the tenant
+    field, and there is no update-by-query for the same reason. Queries are built by your code:
+    a client-supplied query could still reach other tenants' documents through a `terms`
+    lookup or `more_like_this` naming another index, which no alias filter prevents.
 
     The raw client from `CellContext.client("es")` is unfiltered; use it only on an admin path.
     """
@@ -60,6 +66,86 @@ class TenantSearch:
             index=self._alias(), id=self._document_id(tenant_id, doc_id), **options
         )
 
+    async def update_document(
+        self,
+        doc_id: str,
+        changes: Mapping[str, Any],
+        *,
+        doc_as_upsert: bool = False,
+        refresh: bool | str | None = None,
+        retry_on_conflict: int | None = None,
+    ) -> Any:
+        tenant_id = self._tenant()
+        self._ensure_owned_by(changes, tenant_id)
+        return await self._client.update(
+            index=self._alias(),
+            id=self._document_id(tenant_id, doc_id),
+            doc={**changes, self._tenant_field: tenant_id},
+            doc_as_upsert=doc_as_upsert,
+            refresh=refresh,
+            retry_on_conflict=retry_on_conflict,
+            require_alias=True,
+        )
+
+    async def bulk_index(
+        self, documents: Iterable[tuple[str | None, Mapping[str, Any]]], **options: Any
+    ) -> Any:
+        """Index many `(doc_id, document)` pairs in one request; raises if any item is rejected.
+
+        Every document is checked before anything is sent, so a document naming another tenant
+        stops the whole batch. Split large batches yourself; Elasticsearch limits request size.
+        """
+        tenant_id = self._tenant()
+        operations = [
+            part
+            for doc_id, document in documents
+            for part in self._index_operation(tenant_id, doc_id, document)
+        ]
+        response = await self._client.bulk(
+            index=self._alias(), operations=operations, require_alias=True, **options
+        )
+        if response["errors"]:
+            raise BulkItemsFailedError(_rejected_items(response))
+        return response
+
+    async def delete_by_query(self, *, query: Mapping[str, Any], **options: Any) -> Any:
+        """Delete the tenant's documents that match `query`. Use `match_all` to remove them all."""
+        return await self._client.delete_by_query(index=self._alias(), query=query, **options)
+
+    async def scan(
+        self,
+        *,
+        query: Mapping[str, Any] | None = None,
+        size: int = 1000,
+        keep_alive: str = "1m",
+        **options: Any,
+    ) -> AsyncIterator[dict[str, Any]]:
+        """Every matching hit of the tenant's alias, `size` at a time, for exports and jobs.
+
+        The scroll id stays inside this method and the scroll is cleared when iteration ends or
+        is abandoned, so no id that could be passed around reaches the caller. For a page a user
+        asks for, use `search` with `from_`/`size` or `search_after` instead.
+        """
+        response = await self._client.search(
+            index=self._alias(), query=query, size=size, scroll=keep_alive, **options
+        )
+        scroll_id = response["_scroll_id"]
+        try:
+            while hits := response["hits"]["hits"]:
+                for hit in hits:
+                    yield hit
+                response = await self._client.scroll(scroll_id=scroll_id, scroll=keep_alive)
+                scroll_id = response["_scroll_id"]
+        finally:
+            await self._client.clear_scroll(scroll_id=scroll_id)
+
+    def _index_operation(
+        self, tenant_id: str, doc_id: str | None, document: Mapping[str, Any]
+    ) -> tuple[dict[str, Any], dict[str, Any]]:
+        self._ensure_owned_by(document, tenant_id)
+        action = {} if doc_id is None else {"_id": self._document_id(tenant_id, doc_id)}
+        return {"index": action}, {**document, self._tenant_field: tenant_id}
+
     def _tenant(self) -> str:
         return require_tenant(f"search index {self._index!r}")
 
@@ -73,3 +159,9 @@ class TenantSearch:
         claimed = document.get(self._tenant_field, tenant_id)
         if claimed != tenant_id:
             raise CrossTenantAccessError(tenant_id, str(claimed))
+
+
+def _rejected_items(response: Any) -> list[dict[str, Any]]:
+    return [
+        item for item in response["items"] if any("error" in result for result in item.values())
+    ]

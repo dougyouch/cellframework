@@ -80,8 +80,10 @@ HIPAA program, not compliance on its own.
 
 - Every document has `tenant_id`, mapped as a `keyword` (`tenant_field_mapping()`). Use a
   filtered alias per tenant: `ensure_tenant_alias` at provisioning, `TenantSearch` on the
-  request path, so a query without a filter still cannot see other tenants. Keep the raw
-  client on admin paths.
+  request path (`search`, `index_document`, `update_document`, `bulk_index`, `scan`,
+  `delete_by_query`), so a query without a filter still cannot see other tenants. Keep the raw
+  client on admin paths, and build queries in code: a `terms` lookup or `more_like_this` from
+  a client can read another index.
 - Never accept a raw query or index name from a client.
 
 ## Logs, metrics, traces, errors
