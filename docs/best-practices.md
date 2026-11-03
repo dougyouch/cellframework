@@ -245,7 +245,7 @@ audited. Application roles never have DDL rights.
 
 ## Known gaps
 
-These are tracked so you can plan around them:
+These are tracked in [improvements.md](improvements.md) so you can plan around them:
 
 - There are no per-cell limits for Elasticsearch or SQS clients. `TenantSearch` has no
   update-by-query (a script could rewrite the tenant field), no multi-search, and no

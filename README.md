@@ -365,7 +365,8 @@ database for tests; use PostgreSQL in production.
 For how the pieces fit together, with diagrams of the request path, pools, isolation layers,
 audit and background work, see [docs/architecture.md](docs/architecture.md). For how to run a
 service built on it (secrets, roles, workers, a production checklist), see
-[docs/best-practices.md](docs/best-practices.md).
+[docs/best-practices.md](docs/best-practices.md). Planned work and known gaps are in
+[docs/improvements.md](docs/improvements.md).
 
 | Path | Role |
 |---|---|
