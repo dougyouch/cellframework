@@ -21,6 +21,9 @@ from cells.resolvers.directory_resolver import DirectoryResolver, TenantDirector
 from cells.resolvers.probing_resolver import AmbiguousCellError, CellProbe, ProbingResolver
 from cells.resolvers.static_cell_catalog import StaticCellCatalog
 from cells.resolvers.store_resolver import StoreResolver
+from cells.rls.policy_statements import row_level_security_statements
+from cells.rls.tenant_owned_tables import tenant_owned_tables
+from cells.rls.tenant_setting import DEFAULT_TENANT_SETTING
 from cells.runtime import CellRuntime
 
 # ES_KIND and SQS_KIND are imported from cells.pools.es_kind / cells.pools.sqs_kind, so the
@@ -41,6 +44,7 @@ __all__ = [
     "CrossCellAccessError",
     "CrossTenantAccessError",
     "DB_KIND",
+    "DEFAULT_TENANT_SETTING",
     "DirectoryResolver",
     "InsecureTransportError",
     "NestedSessionError",
@@ -57,5 +61,7 @@ __all__ = [
     "TenantScopeRequiredError",
     "cell_scope",
     "current_cell",
+    "row_level_security_statements",
+    "tenant_owned_tables",
     "tenant_scope",
 ]

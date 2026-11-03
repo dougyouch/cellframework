@@ -29,6 +29,8 @@ queue.
   to the cell. See [docs/isolation.md](docs/isolation.md).
 - **Tenant guard:** for databases that hold several tenants, `TenantOwned` models are
   filtered to the active `tenant_scope` and a row for another tenant cannot be written.
+- **Row-level security (PostgreSQL):** policies on `TenantOwned` tables make the database
+  filter raw SQL by the active tenant too; a cell opts in with `tenant_setting`.
 - **Encryption required:** a client for an unencrypted connection is refused unless you
   opt out for local development.
 - **Secrets by reference:** a resource names `${secret:NAME}` and a `SecretResolver` adapter
@@ -160,7 +162,31 @@ async def visits(ctx: CellContext = Depends(get_tenant_context)):
         await session.execute(select(Visit))  # only this tenant's rows
 ```
 
-Raw SQL is not filtered. See [docs/isolation.md](docs/isolation.md).
+The ORM guard does not see raw SQL. On PostgreSQL, let the database enforce it as well with
+row-level security. Generate the policies in a migration, run the application as a non-owner
+role, and tell the cell which setting carries the tenant:
+
+```python
+from cells import DEFAULT_TENANT_SETTING, row_level_security_statements, tenant_owned_tables
+
+for statement in row_level_security_statements(
+    tenant_owned_tables(Base.registry), setting=DEFAULT_TENANT_SETTING
+):
+    connection.execute(text(statement))  # as the migration role
+
+cell = Cell(
+    id="cell-a",
+    region="us",
+    db_concurrency=5,
+    resources={...},
+    tenant_setting=DEFAULT_TENANT_SETTING,
+)
+```
+
+Each transaction in that cell then sets `app.tenant_id` from the active `tenant_scope`, and
+PostgreSQL hides and refuses other tenants' rows even for `text()` SQL. MySQL has no
+equivalent. See [docs/best-practices.md](docs/best-practices.md) for the role setup and
+[docs/isolation.md](docs/isolation.md) for what is and is not covered.
 
 ## Resources
 
@@ -303,7 +329,9 @@ database for tests; use PostgreSQL in production.
 ## Layout
 
 For how the pieces fit together, with diagrams of the request path, pools, isolation layers,
-audit and background work, see [docs/architecture.md](docs/architecture.md).
+audit and background work, see [docs/architecture.md](docs/architecture.md). For how to run a
+service built on it (secrets, roles, workers, a production checklist), see
+[docs/best-practices.md](docs/best-practices.md).
 
 | Path | Role |
 |---|---|
@@ -314,6 +342,7 @@ audit and background work, see [docs/architecture.md](docs/architecture.md).
 | `cells/web/` | key extractors, FastAPI dependencies, error handlers, `install_cells` |
 | `cells/audit/` | `AuditEvent`, `CellAuditor` and the file, S3, DynamoDB, database and composite auditors |
 | `cells/secrets/` | `SecretResolver` and the environment and AWS Secrets Manager adapters |
+| `cells/rls/` | PostgreSQL row-level security: policy statements, table finder, setting name |
 | `cells/tenancy/`, `cells/cache/` | safe identifiers, tenant keys and paths, `TenantCache` |
 | `cells/workflows/` | DBOS: `CellWorkflows`, `CellEnqueuer`, `DBOS_KIND`, `cell_dbos_config` |
 | `cells/runtime.py` | `CellRuntime`, the composition root |

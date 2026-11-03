@@ -1,6 +1,7 @@
-from pydantic import BaseModel, ConfigDict, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from cells.model.resource_spec import ResourceSpec
+from cells.rls.tenant_setting import TENANT_SETTING_PATTERN
 from cells.tenancy.identifier import ensure_safe_identifier
 
 
@@ -11,6 +12,9 @@ class Cell(BaseModel):
     region: str
     db_concurrency: int
     resources: dict[str, ResourceSpec]  # keyed by resource type
+    # Set when the cell's PostgreSQL database enforces row-level security on this setting
+    # (see `row_level_security_statements`). None leaves filtering to the ORM tenant guard.
+    tenant_setting: str | None = Field(default=None, pattern=TENANT_SETTING_PATTERN)
 
     @field_validator("id")
     @classmethod

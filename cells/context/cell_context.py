@@ -51,4 +51,5 @@ class CellContext:
         engine = await self._pools.client(self.cell.resource("db"))
         session = AsyncSession(engine, expire_on_commit=False, sync_session_class=CellBoundSession)
         session.sync_session.info["cell_id"] = self.cell.id
+        session.sync_session.info["tenant_setting"] = self.cell.tenant_setting
         return session

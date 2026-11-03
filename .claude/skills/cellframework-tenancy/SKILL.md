@@ -40,7 +40,10 @@ HIPAA program, not compliance on its own.
   point at another tenant's parent.
 - The guard covers the ORM only. For `text()` SQL, Core statements and reporting queries put
   `WHERE tenant_id = :tenant_id` in explicitly, with the value from `active_tenant_id()`.
-  Prefer PostgreSQL row-level security where you can use it.
+  On PostgreSQL turn on row-level security instead: generate the policies with
+  `row_level_security_statements(tenant_owned_tables(Base.registry), setting=...)`, set
+  `Cell.tenant_setting`, run the app as a non-owner, non-superuser role, and test raw SQL as
+  that role. See `docs/best-practices.md`.
 - Do not `session.execute(insert(Model), [...])` in bulk for tenant tables: the guard refuses
   it because it skips the per-row check. Use `session.add`.
 

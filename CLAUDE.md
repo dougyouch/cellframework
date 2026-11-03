@@ -22,6 +22,8 @@ Documentation is part of every change, not a follow-up. In the same commit as th
   when the flow they show changes, and check that names in them still exist in `cells/`.
 - `docs/isolation.md`: the table of risks and safeguards, and the list of what the library
   does not cover. A new safeguard gets a row; a new gap gets a bullet.
+- `docs/best-practices.md`: operating guidance (secrets, database roles, workers, the
+  production checklist and known gaps). Move a gap out of "Known gaps" when you close it.
 - `.claude/skills/cellframework-tenancy/SKILL.md`: when a public API used by those rules changes.
 - Docstrings on any class or function whose behavior changed.
 

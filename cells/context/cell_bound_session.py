@@ -2,6 +2,7 @@ from sqlalchemy.orm import Session
 
 from cells.context.active_cell import ensure_cell_matches
 from cells.context.tenant_guard import install_tenant_guard
+from cells.context.tenant_setting_listener import install_tenant_setting
 
 
 class CellBoundSession(Session):
@@ -17,3 +18,4 @@ class CellBoundSession(Session):
 
 
 install_tenant_guard(CellBoundSession)
+install_tenant_setting(CellBoundSession)
