@@ -31,6 +31,8 @@ queue.
   filtered to the active `tenant_scope` and a row for another tenant cannot be written.
 - **Row-level security (PostgreSQL):** policies on `TenantOwned` tables make the database
   filter raw SQL by the active tenant too; a cell opts in with `tenant_setting`.
+- **Tenant aliases (Elasticsearch):** `TenantSearch` reaches only the active tenant's
+  filtered alias and tags documents and ids with the tenant.
 - **Encryption required:** a client for an unencrypted connection is refused unless you
   opt out for local development.
 - **Secrets by reference:** a resource names `${secret:NAME}` and a `SecretResolver` adapter
@@ -188,6 +190,27 @@ PostgreSQL hides and refuses other tenants' rows even for `text()` SQL. MySQL ha
 equivalent. See [docs/best-practices.md](docs/best-practices.md) for the role setup and
 [docs/isolation.md](docs/isolation.md) for what is and is not covered.
 
+Elasticsearch gets a filtered alias per tenant, so the cluster itself applies the tenant
+filter. Provision the alias when a tenant is created, then search through `TenantSearch`:
+
+```python
+from cells import TenantSearch, ensure_tenant_alias, tenant_field_mapping
+
+# admin step: map the tenant field as a keyword, then one alias per tenant ("visits.acme")
+await es.indices.create(index="visits", mappings={"properties": tenant_field_mapping()})
+await ensure_tenant_alias(es, "visits", "acme", routing=True)
+
+# request path: reaches only the active tenant's alias
+visits = TenantSearch(await ctx.client("es"), "visits")
+await visits.index_document({"note": "follow-up"}, doc_id="1")  # stamped, id "tenant:acme:1"
+hits = await visits.search(query={"match": {"note": "follow-up"}})
+```
+
+A filtered alias filters searches only, so `TenantSearch` also stamps each document with its
+tenant, prefixes document ids with it, refuses to create a stray index for a tenant without an
+alias, and checks a document read by id. The raw client from `ctx.client("es")` is unfiltered:
+keep it on admin paths. Tenant ids must be lowercase to name an alias.
+
 ## Resources
 
 A `ResourceSpec` is one backing resource: `id`, `type`, `region`, `url` and
@@ -240,8 +263,10 @@ pools = PoolManager(
 The value is fetched when a client is built, used for the encryption check and the
 driver, and never stored on the spec or hashed. Pools are compared by the references, so a
 rotated secret does not look like a different resource. A spec that holds a reference and no
-resolver is refused. A running pool keeps the credentials it was built with: rotating a
-password means restarting or recycling the pool, which the library does not do yet.
+resolver is refused. Secrets are read once, when a pool is built, and a running pool keeps
+the credentials it was built with. Rotation is by restart, by design: add the new credential,
+roll every web and worker process, then retire the old one. Nothing polls the secret store, so
+there is no background refresh to fail or to race with requests.
 
 ## Audit events
 
@@ -342,6 +367,7 @@ service built on it (secrets, roles, workers, a production checklist), see
 | `cells/web/` | key extractors, FastAPI dependencies, error handlers, `install_cells` |
 | `cells/audit/` | `AuditEvent`, `CellAuditor` and the file, S3, DynamoDB, database and composite auditors |
 | `cells/secrets/` | `SecretResolver` and the environment and AWS Secrets Manager adapters |
+| `cells/search/` | Elasticsearch tenant aliases: `ensure_tenant_alias`, `TenantSearch`, field mapping |
 | `cells/rls/` | PostgreSQL row-level security: policy statements, table finder, setting name |
 | `cells/tenancy/`, `cells/cache/` | safe identifiers, tenant keys and paths, `TenantCache` |
 | `cells/workflows/` | DBOS: `CellWorkflows`, `CellEnqueuer`, `DBOS_KIND`, `cell_dbos_config` |
@@ -350,8 +376,8 @@ service built on it (secrets, roles, workers, a production checklist), see
 ## Not included
 
 - A `CellStore`, `TenantDirectory` or `CellCatalog` for any particular database
-- Audit of background workflows, and of which records a handler read
-- Idle pool eviction, or pool replacement when a resource's credentials or secrets change
+- Audit of which records a handler read
+- Idle pool eviction
 - Per-cell concurrency limits for Elasticsearch and SQS; the bulkhead covers the
   database session
 

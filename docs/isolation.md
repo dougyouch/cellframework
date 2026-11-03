@@ -17,6 +17,7 @@ leaves to you.
 | A tenant is not found, or is found twice | No default cell. An unknown key is a 404; a key held by two cells is `AmbiguousCellError`; a failed probe with no match is raised, not treated as "not found". | 404 / 500 |
 | One tenant reads or writes another tenant's rows in a shared database | Models that hold tenant data use the `TenantOwned` mixin. Every ORM select, update and delete on them is filtered to the active `tenant_scope`; a row for another tenant is refused at flush; no tenant scope means no access; bulk inserts are refused because they skip the row check. Outside the ORM nothing is filtered (see below). | `CrossTenantAccessError` / `TenantScopeRequiredError`, 500 |
 | Raw SQL or a reporting query reads or writes another tenant's rows (PostgreSQL) | Row-level security. `row_level_security_statements` makes the database compare each row's `tenant_id` with a transaction-local setting, which `CellBoundSession` sets from the active `tenant_scope` for any cell with `tenant_setting`. It applies to every statement from the application role, including `text()` and Core. No tenant in scope matches no rows. Superusers, `BYPASSRLS` roles and (without `FORCE`) table owners ignore it, so run the application as a plain role. | the database refuses the write; reads return no rows |
+| A search reaches another tenant's documents (Elasticsearch) | A filtered alias per tenant (`ensure_tenant_alias`) makes the cluster apply the tenant filter to every search and count. `TenantSearch` only addresses the active tenant's alias, stamps documents with the tenant, prefixes ids with it so two tenants' ids never collide, writes with `require_alias` so an unprovisioned tenant cannot create a stray unfiltered index, and checks a document read by id. Alias names need lowercase tenant ids. | `CrossTenantAccessError` / `TenantScopeRequiredError`, 500; an unprovisioned tenant gets an Elasticsearch error |
 | Data crosses the network unencrypted | `PoolManager` requires encryption by default. Each resource kind says how it can tell: https for Elasticsearch, TLS parameters in a database URL, https or real AWS for SQS. A kind that cannot say is refused. File databases are exempt. | `InsecureTransportError`, 500 |
 | An access decision leaves no record | Every cell access, tenant access, denial and blocked attempt becomes an `AuditEvent` (time, action, outcome, actor, cell, tenant, method, route template) sent to a `CellAuditor`. The request waits for the record, and if the sink fails the request fails. The trail holds ids and the route template (`/patients/{id}`), never the concrete path, query string or body. | n/a (500 if the sink fails) |
 | Tenants' cache keys, files or object keys collide or can be forged | Tenant and cell ids must be safe identifiers (no `/`, `:`, `..`). `TenantCache`, `tenant_key` and `tenant_path` put the active tenant in every key and folder and refuse to run without one. Audit files are laid out `tenant_id=<id>/date=<day>/`. | `UnsafeIdentifierError`, `TenantScopeRequiredError` |
@@ -35,8 +36,7 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
 - **Tenants that share a database.** The tenant guard covers the SQLAlchemy ORM only.
   On PostgreSQL, add row-level security (above) so raw SQL and Core statements are covered
   as well. Without it, and on MySQL, which has none, raw SQL and tables without a mapped
-  class are not filtered, and neither are other clients such as Elasticsearch, so scope those
-  yourself (a tenant filter or a per-tenant index). The guard is only as good as the models: a table that holds tenant
+  class are not filtered, so scope those yourself with a tenant filter. The guard is only as good as the models: a table that holds tenant
   data and lacks `TenantOwned` is unprotected. The tenant id must come from the verified
   token (`install_tenants(app, StateKey("tenant_id"))`), never from the request. For the
   strongest separation use separate databases per tenant or database-level row security
@@ -49,8 +49,8 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
   yours.
 - **Secrets.** Write `${secret:NAME}` in a resource and give the `PoolManager` a
   `SecretResolver` (`AwsSecretsManagerResolver` or your own), so no password sits in a cell
-  definition or a log. Rotate in the store and recycle the pool: a running pool keeps the
-  credentials it was built with. Restrict who can read the secrets.
+  definition or a log. Rotate in the store and restart the processes: a running pool keeps the
+  credentials it was built with, and nothing refreshes them. Restrict who can read the secrets.
 - **Audit controls.** The library records who reached which cell and tenant through which
   route, and what was decided. It does not know which records a handler read. Record that
   in your own code. `LoggingAuditor` writes JSON lines to the `cells.audit` logger; for a

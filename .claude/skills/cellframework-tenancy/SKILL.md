@@ -78,9 +78,10 @@ HIPAA program, not compliance on its own.
 
 ## Search (Elasticsearch)
 
-- Every document has `tenant_id`, and every query is wrapped in a filter on it. Prefer an
-  index or alias per tenant (or per cell) with a filtered alias, so a query without the
-  filter still cannot see other tenants.
+- Every document has `tenant_id`, mapped as a `keyword` (`tenant_field_mapping()`). Use a
+  filtered alias per tenant: `ensure_tenant_alias` at provisioning, `TenantSearch` on the
+  request path, so a query without a filter still cannot see other tenants. Keep the raw
+  client on admin paths.
 - Never accept a raw query or index name from a client.
 
 ## Logs, metrics, traces, errors
@@ -95,7 +96,8 @@ HIPAA program, not compliance on its own.
 ## Secrets
 
 - Reference secrets as `${secret:NAME}`; never put a password in code, config or a spec.
-- One credential per cell where possible, so a leaked credential reaches one cell.
+- One credential per resource, so a leaked credential reaches one resource. Rotate by
+  restarting every process; nothing refreshes secrets in a running pool.
 
 ## Tests
 

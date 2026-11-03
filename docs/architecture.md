@@ -187,7 +187,8 @@ flowchart LR
   connection is encrypted. A kind that cannot say is refused (`InsecureTransportError`).
 - **Secrets.** `${secret:NAME}` tokens in a spec are filled by a `SecretResolver` when the
   client is built. Pools are compared by the unresolved references, so a secret's value is
-  never hashed or stored on a spec.
+  never hashed or stored on a spec. They are read once, when a pool is built, so rotating one
+  means restarting the processes.
 
 `ResourceKind` is the adapter for a type of resource: `DB_KIND`, `ES_KIND`, `SQS_KIND` and
 `DBOS_KIND` ship with the library, and you add your own by implementing the protocol.
@@ -205,7 +206,7 @@ flowchart TB
     L2 --> L3["Layer 3: CellContext: refuses sessions and clients for another cell"]
     L3 --> L4["Layer 4: CellBoundSession: checks its cell on every statement and flush"]
     L4 --> L5["Layer 5: tenant_scope and TenantOwned: filter reads, refuse foreign rows"]
-    L5 --> L6["Layer 6: PostgreSQL row-level security: the database filters every statement"]
+    L5 --> L6["Layer 6: PostgreSQL row-level security and Elasticsearch tenant aliases"]
     L6 --> L7["Layer 7: Keys and paths: tenant id in every cache key, file and object path"]
     L7 --> data[("Cell resources")]
 
@@ -223,6 +224,7 @@ flowchart TB
 | `CellBoundSession` | a session kept in a global or passed across scopes | `cells/context/cell_bound_session.py` |
 | Tenant guard | one tenant reading or writing another's rows in a shared database | `cells/context/tenant_guard.py`, `tenant_owned.py`, `active_tenant.py` |
 | Row-level security (PostgreSQL) | raw SQL and Core statements that bypass the ORM guard | `cells/rls/`, `cells/context/tenant_setting_listener.py` |
+| Tenant alias (Elasticsearch) | searches and counts that would see other tenants' documents | `cells/search/` |
 | Safe identifiers | ids that would forge a key or escape a folder | `cells/tenancy/` |
 
 Row-level security (layer 6) is the database enforcing the same rule the ORM guard (layer 5)
@@ -234,7 +236,10 @@ as a role that is neither a superuser nor the table owner, and only on PostgreSQ
 
 Three limits to keep in mind. Without row-level security, and on MySQL, the tenant guard
 covers the SQLAlchemy ORM only: raw SQL and Core statements on unmapped tables are not
-filtered. Clients such as Elasticsearch are never filtered by either layer. And
+filtered. Elasticsearch is covered only through `TenantSearch` and a filtered alias per tenant
+(`cells/search/`): the cluster applies the filter to searches, and `TenantSearch` adds what an
+alias does not (document stamping, tenant-prefixed ids, a check on reads by id). The raw client
+is unfiltered. And
 `CellContext.client(...)` for non-database resources checks the cell but not the tenant. These
 are called out in [isolation.md](isolation.md), with what to do about them.
 
@@ -322,6 +327,7 @@ The library carries one rule into everything it writes: the tenant is part of th
 | `cells/audit/` | events, the `CellAuditor` protocol and the sinks |
 | `cells/secrets/` | `SecretResolver` and its adapters |
 | `cells/rls/` | policy statements, the table finder and the setting name for row-level security |
+| `cells/search/` | Elasticsearch tenant aliases and `TenantSearch` |
 | `cells/tenancy/`, `cells/cache/` | safe identifiers, tenant keys and paths, `TenantCache` |
 | `cells/workflows/` | DBOS integration |
 | `cells/aws/` | a shared factory for AWS clients |

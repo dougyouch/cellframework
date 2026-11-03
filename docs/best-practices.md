@@ -55,9 +55,12 @@ it leaves to you, and [architecture.md](architecture.md) for how it works.
 - Never put a secret in a cell definition, a log line, a workflow argument or an audit event.
   `ResourceSpec` hides `url` and `options` from `repr()`, and the identity of a pool is hashed
   from the references, not the values.
-- Rotate with overlap. A running pool keeps the credentials it was built with, and the library
-  does not recycle pools yet. Create the new credential, let both work, roll the processes,
-  then retire the old one. Pool recycling on rotation is a known gap.
+- **Rotate by restarting everything.** Secrets are read once, when a pool is built, and the
+  library never polls the store for changes. That is deliberate: there is no background refresh
+  to fail, race with a request or leave half the fleet on the old credential. Create the new
+  credential so both work, change the secret, roll every web and worker process (a rolling
+  deployment is enough), confirm nothing still uses the old one, then retire it. The old and
+  new credentials must both be valid during the roll.
 - Use `AwsSecretsManagerResolver` (or your own `SecretResolver`) in production.
   `EnvSecretResolver` suits local development and tests.
 
@@ -166,10 +169,16 @@ audited. Application roles never have DDL rights.
   and delete it. Bucket policies and KMS keys can be per tenant for stronger separation.
 - **Queues:** one queue per cell, and the tenant id in each message. Consumers re-check the
   tenant against the message instead of trusting where it came from.
-- **Search:** the ORM guard does not cover Elasticsearch. Give each tenant its own index or a
-  filtered alias, and have the client use only that name. Filtered aliases are not a
-  substitute for access control, so check how reads by id and writes behave in your version.
-  A library helper for tenant aliases is not provided yet.
+- **Search:** the ORM guard does not cover Elasticsearch, so use a filtered alias per tenant.
+  Create the index with `tenant_field_mapping()` (the tenant field must be a `keyword`, or ids
+  with hyphens never match), call `ensure_tenant_alias` when a tenant is provisioned, and
+  search through `TenantSearch`, which can only reach the active tenant's alias. A filtered
+  alias filters searches only, which is why `TenantSearch` also stamps documents, prefixes ids
+  with the tenant and requires the alias on writes. Write every document through it: with
+  `routing=True` (one shard per tenant, kept apart from the others' searches) a document
+  indexed outside the alias is not found. Tenant ids must be lowercase to name an alias. Use a
+  tenant-restricted Elasticsearch role as well where your license allows. Keep the raw client
+  on admin paths.
 - **Logs, metrics and traces:** include `cell_id` and `tenant_id` as fields and never the
   request body, query string or any patient data.
 
@@ -217,7 +226,7 @@ audited. Application roles never have DDL rights.
 - [ ] Every cell's resources use encrypted, verified connections; `require_encryption` is on.
 - [ ] Secrets come from a secret store, one set per resource, and each service's role reads
       only the secrets it needs.
-- [ ] A rotation procedure exists and has been tried, including the process restart.
+- [ ] A rotation procedure exists and has been tried: overlap, rolling restart, retire.
 - [ ] Every tenant table has `tenant_id`, an index led by it, and the `TenantOwned` mixin.
 - [ ] PostgreSQL cells that hold several tenants have RLS, with a non-owner, non-superuser
       application role and the tests above.
@@ -232,9 +241,8 @@ audited. Application roles never have DDL rights.
 
 These are tracked so you can plan around them:
 
-- Pool recycling when a secret rotates is not implemented.
-- There is no helper for per-tenant Elasticsearch aliases, and no per-cell limits for
-  Elasticsearch or SQS clients.
+- There are no per-cell limits for Elasticsearch or SQS clients, and `TenantSearch` has no bulk,
+  update or scroll helpers yet.
 - Idle pools are not evicted.
 - No Redis or memcached `CacheBackend` ships; the protocol is three methods.
 - MySQL has no database-level tenant enforcement.

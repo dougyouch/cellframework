@@ -25,6 +25,10 @@ from cells.rls.policy_statements import row_level_security_statements
 from cells.rls.tenant_owned_tables import tenant_owned_tables
 from cells.rls.tenant_setting import DEFAULT_TENANT_SETTING
 from cells.runtime import CellRuntime
+from cells.search.drop_tenant_alias import drop_tenant_alias
+from cells.search.ensure_tenant_alias import ensure_tenant_alias
+from cells.search.tenant_field_mapping import tenant_field_mapping
+from cells.search.tenant_search import TenantSearch
 
 # ES_KIND and SQS_KIND are imported from cells.pools.es_kind / cells.pools.sqs_kind, so the
 # core does not require the optional elasticsearch and aioboto3 packages.
@@ -59,9 +63,13 @@ __all__ = [
     "TenantDirectory",
     "TenantOwned",
     "TenantScopeRequiredError",
+    "TenantSearch",
     "cell_scope",
     "current_cell",
+    "drop_tenant_alias",
+    "ensure_tenant_alias",
     "row_level_security_statements",
+    "tenant_field_mapping",
     "tenant_owned_tables",
     "tenant_scope",
 ]
