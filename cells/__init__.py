@@ -4,7 +4,7 @@ from cells.context.active_tenant import (
     TenantScopeRequiredError,
     tenant_scope,
 )
-from cells.context.cell_context import CellContext, NestedSessionError
+from cells.context.cell_context import CellContext, NestedSessionError, WrongResourceAccessError
 from cells.context.cell_scope import NoCellScopeError, cell_scope, current_cell
 from cells.context.tenant_owned import TenantOwned
 from cells.model.cell import Cell
@@ -66,6 +66,7 @@ __all__ = [
     "TenantOwned",
     "TenantScopeRequiredError",
     "TenantSearch",
+    "WrongResourceAccessError",
     "cell_scope",
     "current_cell",
     "drop_tenant_alias",

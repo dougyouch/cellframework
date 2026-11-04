@@ -90,10 +90,10 @@ sequenceDiagram
     D->>A: record cell_access, allowed
     D->>D: enter cell_scope(cell)
     D-->>H: CellContext
-    H->>X: db_session()
+    H->>X: db_session(name)
     X->>X: ensure active cell matches
     X->>X: take a bulkhead slot (503 if none)
-    X->>P: client(cell.resource db)
+    X->>P: client(cell.resource(name))
     P-->>X: shared engine
     X-->>H: CellBoundSession
     H-->>C: response
@@ -113,8 +113,9 @@ sequenceDiagram
 6. `get_tenant_context` additionally reads the tenant key (from the verified token), records a
    `tenant_access` event, and enters `tenant_scope`. For a cell with a `tenant_setting`, each
    transaction then tells PostgreSQL the active tenant (see [Isolation layers](#isolation-layers)).
-7. The handler uses `CellContext.db_session()` or `.client(resource_type)`. Application code
-   never sees a connection URL.
+7. The handler uses `CellContext.db_session(name)` for a database (the primary is `db`; a cell
+   may bind others, such as `reporting`) or `.client(name)` for anything else. `.client` refuses
+   a database. Application code never sees a connection URL.
 
 Every refusal is logged and turned into a response by the registered error handlers: 401 no
 key, 403 not allowed, 404 unknown cell, 503 cell saturated (with `Retry-After`), 500 for an
@@ -159,7 +160,7 @@ flowchart LR
         c2["Cell 2: limit 5"]
         c3["Cell 3: limit 5"]
     end
-    subgraph bh["Bulkheads: one semaphore per cell"]
+    subgraph bh["Bulkheads: one semaphore per cell and database"]
         s1["slots 1"]
         s2["slots 2"]
         s3["slots 3"]
@@ -175,10 +176,11 @@ flowchart LR
 
 - **Shared pools.** `PoolManager` keeps one client per resource, keyed by the kind's
   `pool_key`. Cells 1 and 2 both point at database X, so they share one pool.
-- **Bulkheads.** Each cell has its own concurrency limit in front of the shared pool. A busy
-  cell queues against its own limit and cannot drain the pool the others use. When no slot is
-  free within the timeout, the request is a 503.
-- **Nested sessions.** Opening a second `db_session()` while holding one raises
+- **Bulkheads.** Each cell has its own concurrency limit for each database, in front of the
+  shared pool. A busy cell queues against its own limit and cannot drain the pool the others
+  use, and a busy `reporting` database cannot use up the slots of the cell's primary. When no
+  slot is free within the timeout, the request is a 503.
+- **Nested sessions.** Opening a second `db_session()` on a database already held raises
   `NestedSessionError`, because that is how a pool deadlocks itself.
 - **Identity check.** A pool is only handed to a resource whose connection details (the
   `identity`) match the ones that built it. Two resources with one id but different databases

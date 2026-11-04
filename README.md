@@ -17,11 +17,15 @@ queue.
   belongs to. See [Choosing how a cell is selected](#choosing-how-a-cell-is-selected).
 - **Shared pools:** one client or pool per resource, created lazily and safely
   under concurrency. Cells that bind the same resource share it.
-- **Bulkheads:** a per-cell concurrency cap in front of the shared pool, so one
-  busy cell cannot drain connections other cells need. Waiting past the timeout
-  raises `BulkheadTimeoutError`.
-- **Nested-session guard:** opening a second `db_session()` while one is held
-  raises `NestedSessionError`. This is the pattern that deadlocks a shared pool.
+- **Bulkheads:** a per-cell, per-database concurrency cap in front of the shared pool, so one
+  busy cell cannot drain connections other cells need, and a busy reporting database cannot
+  use the slots its primary needs. Waiting past the timeout raises `BulkheadTimeoutError`.
+- **Several databases per cell:** a cell can bind more databases under other names, opened
+  with `db_session("reporting")`. Each gets the same protections as the primary. See
+  [More than one database](#more-than-one-database).
+- **Nested-session guard:** opening a second `db_session()` on a database that is already held
+  raises `NestedSessionError`. This is the pattern that deadlocks a shared pool. Holding two
+  different databases at once is allowed.
 - **Region guard:** a `Cell` cannot be bound to a resource in a different region.
 - **Cross-tenant guards:** code scoped to one cell cannot open another cell's session or
   client, switch cells mid-request, or reuse another cell's session; a pool is never shared
@@ -220,6 +224,31 @@ from a client could use a `terms` lookup or `more_like_this` to read documents i
 which no alias filter stops. The raw client from `ctx.client("es")` is unfiltered: keep it on
 admin paths. Tenant ids must be lowercase to name an alias.
 
+## More than one database
+
+A cell's primary database is the resource named `db`. Bind more under other names and open
+them by name:
+
+```python
+cell = Cell(
+    id="cell-a",
+    region="us",
+    db_concurrency=5,
+    resources={"db": primary, "reporting": reporting},  # both ResourceSpec(type="db", ...)
+)
+
+async with ctx.db_session() as session:  # primary
+    ...
+async with ctx.db_session("reporting") as session:  # second database
+    ...
+```
+
+Every database is reached through the cell. Each session is bound to its cell, the tenant guard
+applies, and each database has its own `db_concurrency` limit. Row-level security is set up per
+database: run `row_level_security_statements` against each one. `ctx.client(name)` refuses
+database resources with `WrongResourceAccessError`, so a raw engine is never handed to
+application code, and `db_session(name)` refuses a resource that is not a database.
+
 ## Resources
 
 A `ResourceSpec` is one backing resource: `id`, `type`, `region`, `url` and
@@ -388,8 +417,6 @@ service built on it (secrets, roles, workers, a production checklist), see
 - A `CellStore`, `TenantDirectory` or `CellCatalog` for any particular database
 - Audit of which records a handler read
 - Idle pool eviction
-- Per-cell concurrency limits for Elasticsearch and SQS; the bulkhead covers the
-  database session
 
 ## Development
 

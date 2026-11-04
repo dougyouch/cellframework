@@ -131,7 +131,11 @@ async def _handle_insecure_transport(request: Request, exc: InsecureTransportErr
 
 async def _handle_bulkhead_timeout(request: Request, exc: BulkheadTimeoutError) -> JSONResponse:
     logger.warning(
-        "503 cell %s saturated (limit %s) for %s", exc.cell_id, exc.limit, request.url.path
+        "503 cell %s database %s saturated (limit %s) for %s",
+        exc.cell_id,
+        exc.database,
+        exc.limit,
+        request.url.path,
     )
     return JSONResponse(
         status_code=503, content={"detail": "cell busy"}, headers={"Retry-After": "1"}

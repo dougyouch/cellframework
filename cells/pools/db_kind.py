@@ -4,6 +4,10 @@ from cells.model.resource_spec import ResourceSpec
 from cells.pools.database_url import is_encrypted_database_url
 from cells.pools.resource_kind import ResourceKind
 
+# The resource type that `db_session` opens, and the name of a cell's primary database.
+DB_TYPE = "db"
+PRIMARY_DATABASE = "db"
+
 
 async def _create_engine(spec: ResourceSpec) -> AsyncEngine:
     return create_async_engine(

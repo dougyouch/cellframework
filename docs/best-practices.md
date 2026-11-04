@@ -208,7 +208,8 @@ audited. Application roles never have DDL rights.
 - Put `CachedResolver` in front of the resolver so the control plane stays off the hot path.
   Pick a TTL you can live with when a tenant moves between cells, and call `invalidate` on a
   move.
-- **Size the bulkheads.** Each cell's `db_concurrency` caps its concurrent sessions. For cells
+- **Size the bulkheads.** Each cell's `db_concurrency` caps its concurrent sessions on each of its
+  databases, so a cell with a primary and a `reporting` database can hold that many on each. For cells
   that share a pool, keep the sum of their limits at or below the pool's `pool_size +
   max_overflow`, or cells will contend inside the pool instead of at their own limit. Handle
   the 503 and `Retry-After` response the library returns when a cell is saturated.
@@ -247,9 +248,8 @@ audited. Application roles never have DDL rights.
 
 These are tracked in [improvements.md](improvements.md) so you can plan around them:
 
-- There are no per-cell limits for Elasticsearch or SQS clients. `TenantSearch` has no
-  update-by-query (a script could rewrite the tenant field), no multi-search, and no
-  point-in-time helper.
+- `TenantSearch` has no update-by-query (a script could rewrite the tenant field), no
+  multi-search, and no point-in-time helper.
 - Idle pools are not evicted.
 - No Redis or memcached `CacheBackend` ships; the protocol is three methods.
 - MySQL has no database-level tenant enforcement.

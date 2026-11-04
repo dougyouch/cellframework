@@ -24,7 +24,6 @@ Size is a rough guide: **S** under a day, **M** a few days, **L** a week or more
 |---|---|---|
 | Multi-search and point-in-time helpers | `scan` covers exports. Multi-search and point-in-time with `search_after` give stable user-facing paging. Verify that an alias filter applies to a point in time before relying on it. | M |
 | OpenSearch support | Same idea, different client and API details. Worth a kind and a check of alias behavior. | M |
-| Per-cell limits for Elasticsearch and SQS clients | The bulkhead protects database sessions only. A busy cell can use all of a shared search or queue connection pool. | M |
 
 ## Operations
 
@@ -61,4 +60,5 @@ Size is a rough guide: **S** under a day, **M** a few days, **L** a week or more
 | Recycling pools when a secret changes | Rotation is by restart, so there is no background refresh to fail or race with requests. Add the new credential, roll every process, retire the old one. See [best-practices.md](best-practices.md). |
 | Update-by-query on `TenantSearch` | A script could rewrite the tenant field and move documents between tenants. `update_document` takes partial documents only. |
 | One DBOS system database for all cells | DBOS stores workflow inputs and results there, so it would hold every cell's data. Each cell has its own system database and worker. |
+| Concurrency limits for Elasticsearch and SQS clients | Both are used over HTTP, so a busy cell does not hold a connection the way an open database session does. The bulkhead covers databases only, one limit per database. |
 | A default authorizer or default cell | Both would let a request proceed without a stated rule for who may reach what. The library fails closed. |

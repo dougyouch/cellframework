@@ -44,6 +44,9 @@ HIPAA program, not compliance on its own.
   `row_level_security_statements(tenant_owned_tables(Base.registry), setting=...)`, set
   `Cell.tenant_setting`, run the app as a non-owner, non-superuser role, and test raw SQL as
   that role. See `docs/best-practices.md`.
+- Reach every database through the cell: `ctx.db_session()` for the primary and
+  `ctx.db_session("reporting")` for another. `ctx.client(name)` refuses a database, so never
+  build an engine yourself. Run the row-level security statements on each database.
 - Do not `session.execute(insert(Model), [...])` in bulk for tenant tables: the guard refuses
   it because it skips the per-row check. Use `session.add`.
 

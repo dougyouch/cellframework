@@ -11,7 +11,8 @@ leaves to you.
 |---|---|---|
 | A request is served from the wrong tenant's cell | `CellAuthorizer` (required by `install_cells`): the authenticated caller must belong to the resolved cell. `ClaimMatchesCell` compares a verified token claim to the cell id. Selecting a cell from a subdomain or slug is not authorization. | 403 |
 | Code switches to another cell mid-request | `cell_scope` refuses to enter a different cell while one is active | `CrossCellAccessError`, 500 |
-| Code opens another cell's session or client | `CellContext.db_session()` and `.client()` refuse inside another cell's scope | `CrossCellAccessError`, 500 |
+| Code opens another cell's session or client | `CellContext.db_session(name)` and `.client()` refuse inside another cell's scope, for every database the cell binds | `CrossCellAccessError`, 500 |
+| A second database is used without the cell's protections | A cell's extra databases are opened only by `db_session(name)`, so they get the cell-bound session, the tenant guard and their own bulkhead. `client(name)` refuses a database, so no raw engine reaches application code. | `WrongResourceAccessError`, 500 |
 | A session from one cell is used by code serving another | `CellBoundSession` checks its cell on every statement and flush, so a session kept in a global or passed across scopes fails on first use | `CrossCellAccessError`, 500 |
 | A lookup uses the wrong pool | A pool is never handed out if the resource asking for it has different connection details (URL, region, options) than the one that built it. Two resources with one id but different databases cannot share. | `PoolIdentityConflictError`, 500 |
 | A tenant is not found, or is found twice | No default cell. An unknown key is a 404; a key held by two cells is `AmbiguousCellError`; a failed probe with no match is raised, not treated as "not found". | 404 / 500 |
@@ -33,6 +34,9 @@ The library cannot cover these. Several are HIPAA technical or administrative sa
 
 - **Business associate agreements** with every vendor that stores or processes the data
   (AWS, Elastic, and any SaaS in the path).
+- **Row-level security on every database.** `row_level_security_statements` is applied per
+  database. A cell's second database has the ORM tenant guard but no policies until you run the
+  statements against it too.
 - **Tenants that share a database.** The tenant guard covers the SQLAlchemy ORM only.
   On PostgreSQL, add row-level security (above) so raw SQL and Core statements are covered
   as well. Without it, and on MySQL, which has none, raw SQL and tables without a mapped

@@ -180,3 +180,40 @@ async def test_editing_your_own_row_is_allowed(ctx):
             await session.commit()
 
     assert await _bodies(ctx, "acme") == ["after"]
+
+
+@pytest.fixture
+async def reporting_ctx(tmp_path):
+    pools = PoolManager({"db": DB_KIND})
+    resources = {
+        "db": make_resource(id="primary", url=f"sqlite+aiosqlite:///{tmp_path}/primary.db"),
+        "reporting": make_resource(
+            id="reporting", url=f"sqlite+aiosqlite:///{tmp_path}/reporting.db"
+        ),
+    }
+    context = CellContext(
+        make_cell(resources=resources), pools, Bulkheads(acquire_timeout_seconds=1)
+    )
+    async with context.db_session("reporting") as session:
+        await session.run_sync(lambda s: Base.metadata.create_all(s.connection()))
+        await session.commit()
+    yield context
+    await pools.close()
+
+
+async def test_a_second_database_applies_the_tenant_guard(reporting_ctx):
+    with tenant_scope("acme"):
+        async with reporting_ctx.db_session("reporting") as session:
+            session.add(Note(body="acme-report"))
+            await session.commit()
+
+    with tenant_scope("globex"):
+        async with reporting_ctx.db_session("reporting") as session:
+            assert (await session.scalars(select(Note.body))).all() == []
+            session.add(Note(body="forged", tenant_id="acme"))
+            with pytest.raises(CrossTenantAccessError):
+                await session.commit()
+
+    async with reporting_ctx.db_session("reporting") as session:
+        with pytest.raises(TenantScopeRequiredError):
+            await session.execute(select(Note))

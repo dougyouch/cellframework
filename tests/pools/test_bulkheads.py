@@ -29,3 +29,16 @@ async def test_slot_is_released_after_exit():
         pass
     async with bulkheads.slot("cell-1", 1):
         pass
+
+
+async def test_each_database_of_a_cell_has_its_own_limit():
+    bulkheads = Bulkheads(acquire_timeout_seconds=0.05)
+
+    async with bulkheads.slot("cell-1", 1, "db"):
+        async with bulkheads.slot("cell-1", 1, "reporting"):
+            await asyncio.sleep(0)
+        with pytest.raises(BulkheadTimeoutError) as raised:
+            async with bulkheads.slot("cell-1", 1, "db"):
+                pass
+
+    assert (raised.value.cell_id, raised.value.database, raised.value.limit) == ("cell-1", "db", 1)
